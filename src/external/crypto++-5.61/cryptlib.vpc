@@ -44,6 +44,8 @@ $Configuration
 		$PreprocessorDefinitions		"$BASE;_CRT_SECURE_NO_WARNINGS;_CRT_SECURE_NO_DEPRECATE;NOMINMAX"
 		// Crypto++ 5.61 was written for /W3 and is not /W4 clean.
 		$WarningLevel					"Level 3 (/W3)"
+		// It also predates x64 size_t (4267) and the C++11 narrowing rule (4838).
+		$DisableSpecificWarnings		"$BASE;4267;4838"
 	}
 }
 
@@ -54,14 +56,6 @@ $CustomBuildStep "asm"
 	$CommandLine	"ml64.exe /c /nologo /Fo$QUOTE$(IntDir)%(Filename).obj$QUOTE $QUOTE%(FullPath)$QUOTE"
 	$Description	"Assembling %(Filename).asm"
 	$Outputs		"$(IntDir)%(Filename).obj"
-}
-
-$Configuration
-{
-	$Librarian
-	{
-		$AdditionalDependencies	"$(IntDir)x64dll.obj;$(IntDir)x64masm.obj" [$WIN64]
-	}
 }
 
 $Project "cryptlib"

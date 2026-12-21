@@ -1221,7 +1221,7 @@ void CAchievementMgr::PrintAchievementStatus()
 
 				for ( int i=numComponents-1; i>=0; i-- )
 				{
-					Q_strcat( szComponents, ( bits & (uint64)(1<<i) ) ? "1" : "0", componentsLen );
+					Q_strcat( szComponents, ( bits & ( (uint64)1 << i ) ) ? "1" : "0", componentsLen );
 				}				
 
 				Q_strcat( szComponents, ")", componentsLen );

@@ -18,6 +18,7 @@
 #include "materialsystem/imaterialvar.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 ConVar r_sky_ambientmatch( "r_sky_ambientmatch", "1", FCVAR_ARCHIVE,

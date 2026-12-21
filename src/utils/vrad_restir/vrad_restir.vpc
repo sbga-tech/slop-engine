@@ -15,7 +15,7 @@ $Configuration
 	$Compiler
 	{
 		$AdditionalIncludeDirectories "$BASE;$SRCDIR\utils\common;$SRCDIR\utils\vrad_restir;$SRCDIR\thirdparty\vulkan_sdk\Include"
-		$PreprocessorDefinitions "$BASE;PROTECTED_THINGS_DISABLE;VRAD_RESTIR"
+		$PreprocessorDefinitions "$BASE;PROTECTED_THINGS_DISABLE;VRAD_RESTIR;STRICT_WARNINGS"
 	}
 	$Linker
 	{
@@ -89,6 +89,8 @@ $Project "VRAD ReSTIR (DLL)"
 					$CompileAs "Compile as C Code (/TC)"
 					$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
 					$AdditionalOptions "/std:c11"
+					// C reads the \u of \utils in the PROJECTDIR define as a universal character name.
+					$DisableSpecificWarnings "$BASE;4429"
 				}
 			}
 		}

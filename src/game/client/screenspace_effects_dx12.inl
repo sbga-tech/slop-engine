@@ -166,10 +166,10 @@ bool CaptureCamera( IMatRenderContext &context, const SceneTargets &scene, Effec
 	camera.viewport[2] = static_cast<float>( width );
 	camera.viewport[3] = static_cast<float>( height );
 	camera.samples = scene.sampleCount;
-	VMatrix projection, view;
+	VMatrix projection, viewMatrix;
 	context.GetMatrix( MATERIAL_PROJECTION, &projection );
-	context.GetMatrix( MATERIAL_VIEW, &view );
-	MatrixMultiply( projection, view, camera.worldToClip );
+	context.GetMatrix( MATERIAL_VIEW, &viewMatrix );
+	MatrixMultiply( projection, viewMatrix, camera.worldToClip );
 	float jitterX, jitterY;
 	UpscalerDX12_RasterJitter( jitterX, jitterY );
 	const float shiftX = ( 1.f + 2.f * jitterX ) / width;
@@ -292,9 +292,9 @@ void PublishContactInputs( IMatRenderContextDX12 &native, bool haveDepth )
 	inputs.flags[2] = r_contactshadows_debug.GetBool();
 	if ( haveDepth )
 	{
-		if ( const auto *view = ShadowMapsDX12_CurrentLightingView() )
+		if ( const auto *lightingView = ShadowMapsDX12_CurrentLightingView() )
 		{
-			const auto &constants = view->constants;
+			const auto &constants = lightingView->constants;
 			const uint32 flags = constants.cShadowView1[3];
 			if ( !( flags & DX12_SHADOW_VIEW_UNSHADOWED ) )
 			{

@@ -201,7 +201,7 @@ public:
 
 	// Specify the invalid ('null') index that we'll only return on failure
 //	static const long INVALID_INDEX = -1; // For use with COMPILE_TIME_ASSERT
-	static I InvalidIndex() { return -1; }
+	static I InvalidIndex() { return (I)-1; }
 
 	class Iterator_t
 	{

@@ -139,7 +139,7 @@ void HuffmanDecoder::Initialize(const unsigned int *codeBits, unsigned int nCode
 	assert(m_normalizedCacheMask == BitReverse(m_cacheMask));
 
 	if (m_cache.size() != size_t(1) << m_cacheBits)
-		m_cache.resize(1 << m_cacheBits);
+		m_cache.resize(size_t(1) << m_cacheBits);
 
 	for (i=0; i<m_cache.size(); i++)
 		m_cache[i].type = 0;
@@ -328,7 +328,7 @@ void Inflator::ProcessInput(bool flush)
 			m_wrappedAround = false;
 			m_current = 0;
 			m_lastFlush = 0;
-			m_window.New(1 << GetLog2WindowSize());
+			m_window.New(size_t(1) << GetLog2WindowSize());
 			break;
 		case WAIT_HEADER:
 			{

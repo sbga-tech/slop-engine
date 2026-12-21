@@ -475,9 +475,9 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShaderDX12 *pShader, IMate
 				hasNormalMapAlphaEnvmapMask = false;
 			}
 
-			bool bHasEnvmap = (!bHasFlashlight || IsX360() ) && ( info.m_nEnvmap != -1 ) && params[info.m_nEnvmap]->IsTexture();
-			bool bHasLegacyEnvSphereMap = bHasEnvmap && IS_FLAG_SET(MATERIAL_VAR_ENVMAPSPHERE);
-			bool bHasNormal = bVertexLitGeneric || bHasEnvmap || bHasFlashlight || bSeamlessBase || bSeamlessDetail;
+			bool bHasEnvmapTexture = (!bHasFlashlight || IsX360() ) && ( info.m_nEnvmap != -1 ) && params[info.m_nEnvmap]->IsTexture();
+			bool bHasLegacyEnvSphereMap = bHasEnvmapTexture && IS_FLAG_SET(MATERIAL_VAR_ENVMAPSPHERE);
+			bool bHasNormal = bVertexLitGeneric || bHasEnvmapTexture || bHasFlashlight || bSeamlessBase || bSeamlessDetail;
 			if ( IsPC() )
 			{
 				// On PC, LIGHTING_PREVIEW requires normals (they won't use much memory - unlitgeneric isn't used on many models)
@@ -545,7 +545,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShaderDX12 *pShader, IMate
 					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 			}
 
-			if ( bHasEnvmap )
+			if ( bHasEnvmapTexture )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 				if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE )
@@ -664,12 +664,12 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShaderDX12 *pShader, IMate
 					DX12_SET_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_bump_vs51, vertexlit_and_unlit_generic_bump_shadowmap_vs51 );
 
 					DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_bump_ps51 );
-					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
+					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmapTexture );
 					SET_STATIC_PIXEL_SHADER_COMBO( DIFFUSELIGHTING,  hasDiffuseLighting );
 					SET_STATIC_PIXEL_SHADER_COMBO( LIGHTWARPTEXTURE, bHasDiffuseWarp && !bHasSelfIllumFresnel );
 					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM,  bHasSelfIllum );
 					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUMFRESNEL, bHasSelfIllumFresnel );
-					SET_STATIC_PIXEL_SHADER_COMBO( NORMALMAPALPHAENVMAPMASK,  hasNormalMapAlphaEnvmapMask && bHasEnvmap );
+					SET_STATIC_PIXEL_SHADER_COMBO( NORMALMAPALPHAENVMAPMASK,  hasNormalMapAlphaEnvmapMask && bHasEnvmapTexture );
 					SET_STATIC_PIXEL_SHADER_COMBO( HALFLAMBERT,  bHalfLambert);
 					SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
 					SET_STATIC_PIXEL_SHADER_COMBO( DETAILTEXTURE,  bHasDetailTexture );
@@ -703,7 +703,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShaderDX12 *pShader, IMate
 
 					DECLARE_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_vs51 );
 					SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR,  bHasVertexColor || bHasVertexAlpha );
-					SET_STATIC_VERTEX_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
+					SET_STATIC_VERTEX_SHADER_COMBO( CUBEMAP,  bHasEnvmapTexture );
 					SET_STATIC_VERTEX_SHADER_COMBO( HALFLAMBERT,  bHalfLambert );
 					SET_STATIC_VERTEX_SHADER_COMBO( FLASHLIGHT,  bHasFlashlight );
 					SET_STATIC_VERTEX_SHADER_COMBO( SEAMLESS_BASE, bSeamlessBase );
@@ -716,7 +716,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShaderDX12 *pShader, IMate
 
 					DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps51 );
 					SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAPMASK_ALPHA, ( hasSelfIllumInEnvMapMask && ( bHasEnvmapMask ) ) );
-					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmap );
+					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP,  bHasEnvmapTexture );
 					SET_STATIC_PIXEL_SHADER_COMBO( CUBEMAP_SPHERE_LEGACY,  bHasLegacyEnvSphereMap );
 					SET_STATIC_PIXEL_SHADER_COMBO( DIFFUSELIGHTING,  hasDiffuseLighting );
 					SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK,  bHasEnvmapMask );

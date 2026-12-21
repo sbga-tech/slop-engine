@@ -18,8 +18,6 @@ Save out name.line for qe3 to read
 ==============================================================================
 */
 
-DEFINE_LOGGING_CHANNEL_NO_TAGS( LOG_GENERAL, "General" );
-
 /*
 =============
 LeakFile

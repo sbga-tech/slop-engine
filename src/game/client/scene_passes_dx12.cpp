@@ -7,6 +7,7 @@
 #include "materialsystem/imesh.h"
 #include "materialsystem/MaterialSystemUtil.h"
 #include "../../materialsystem/mod_impl/imatgpu_dx12.h"
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 namespace

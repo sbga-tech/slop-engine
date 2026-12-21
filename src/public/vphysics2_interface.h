@@ -308,6 +308,8 @@ abstract_class IPhysics2ResourceManager;
 abstract_class IPhysics2Collision;
 abstract_class IPhysicsEnvironment;
 
+// interfaces/interfaces.h still names v0.3; whoever includes this header has always got v0.5.
+#undef VPHYSICS2_INTERFACE_VERSION
 #define VPHYSICS2_INTERFACE_VERSION	"Physics2 Interface v0.5"
 enum { PHYSICS2_COOK_VERSION = 1};
 

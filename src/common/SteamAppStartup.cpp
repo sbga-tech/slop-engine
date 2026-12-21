@@ -116,12 +116,12 @@ void LaunchSelfViaSteam(const char *params)
 		char dir[MAX_PATH];
 		if (::GetCurrentDirectoryA(sizeof(dir), dir))
 		{
-			char *slash = strrchr(dir, '\\');
-			while (slash)
+			char *dirSlash = strrchr(dir, '\\');
+			while (dirSlash)
 			{
 				// see if steam_dev.exe is in the directory first
-				slash[1] = 0;
-				strcat(slash, "steam_dev.exe");
+				dirSlash[1] = 0;
+				strcat(dirSlash, "steam_dev.exe");
 				FILE *f = fopen(dir, "rb");
 				if (f)
 				{
@@ -132,8 +132,8 @@ void LaunchSelfViaSteam(const char *params)
 				}
 
 				// see if steam.exe is in the directory
-				slash[1] = 0;
-				strcat(slash, "steam.exe");
+				dirSlash[1] = 0;
+				strcat(dirSlash, "steam.exe");
 				f = fopen(dir, "rb");
 				if (f)
 				{
@@ -144,23 +144,23 @@ void LaunchSelfViaSteam(const char *params)
 				}
 
 				// kill the string at the slash
-				slash[0] = 0;
+				dirSlash[0] = 0;
 
 				// move to the previous slash
-				slash = strrchr(dir, '\\');
+				dirSlash = strrchr(dir, '\\');
 			}
 		}
 
 		if (!steamExe[0])
 		{
 			// still not found, use the one in the registry
-			HKEY hKey;
-			if (ERROR_SUCCESS == RegOpenKey(HKEY_CURRENT_USER, "Software\\Valve\\Steam", &hKey)) 
+			HKEY hSteamKey;
+			if (ERROR_SUCCESS == RegOpenKey(HKEY_CURRENT_USER, "Software\\Valve\\Steam", &hSteamKey)) 
 			{
 				DWORD dwType;
 				DWORD dwSize = sizeof(steamExe);
-				RegQueryValueEx( hKey, "SteamExe", NULL, &dwType, (LPBYTE)steamExe, &dwSize);
-				RegCloseKey( hKey );
+				RegQueryValueEx( hSteamKey, "SteamExe", NULL, &dwType, (LPBYTE)steamExe, &dwSize);
+				RegCloseKey( hSteamKey );
 			}
 		}
 		
@@ -172,11 +172,11 @@ void LaunchSelfViaSteam(const char *params)
 		}
 
 		// fix any slashes
-		for (char *slash = steamExe; *slash; slash++)
+		for (char *p = steamExe; *p; p++)
 		{
-			if (*slash == '/')
+			if (*p == '/')
 			{
-				*slash = '\\';
+				*p = '\\';
 			}
 		}
 

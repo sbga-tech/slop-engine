@@ -885,6 +885,7 @@ bool CExpressionCalculator::ParseVariable( const char *&exprStart )
 		Assert( m_varValues.Count() == m_varNames.Count() );
 		varIdx = m_varNames.AddToTail( pVariableName );
 		int valueIdx = m_varValues.AddToTail( 0.0f );
+		NOTE_UNUSED( valueIdx );
 		Assert( varIdx == valueIdx );
 	}
 

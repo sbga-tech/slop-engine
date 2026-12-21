@@ -99,6 +99,9 @@ public:
 	virtual int				FindSourceIndex( CAudioMixer *pSource ) = 0;
 	virtual CAudioMixer		*GetMixerForSource( CAudioSource *source ) = 0;
 	virtual void			FreeChannel( int channelIndex ) = 0;
+
+	// Last, so the slots above keep their place; the sound system deletes its device through this interface.
+	virtual					~IAudioDevice() {}
 };
 
 

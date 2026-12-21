@@ -864,7 +864,7 @@ void TrackedFile_t::ProcessFileRead( void *dest, size_t nBytesRead )
 		m_filehashInProgress.m_cbFileLen += nBytesRead;
 
 		// if this single read is the entire file - discard any previous partial checksum
-		if ( m_nFilePos == 0 && nBytesRead == m_nLength )
+		if ( m_nFilePos == 0 && (int64)nBytesRead == m_nLength )
 		{
 			memset(&m_md5ctx, 0, sizeof(m_md5ctx));
 			MD5Init( &m_md5ctx );
@@ -875,7 +875,7 @@ void TrackedFile_t::ProcessFileRead( void *dest, size_t nBytesRead )
 		if ( m_nFilePos == m_cubSequentialRead )
 			m_cubSequentialRead += nBytesRead;
 
-		if (( m_nFilePos == 0 && nBytesRead == m_nLength ) ||
+		if (( m_nFilePos == 0 && (int64)nBytesRead == m_nLength ) ||
 			( m_cubSequentialRead == m_nLength && m_filehashInProgress.m_cbFileLen == m_nLength ) )
 		{
 			// we have now hashed the entire file - mark it done and never touch it again

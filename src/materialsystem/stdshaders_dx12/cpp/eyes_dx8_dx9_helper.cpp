@@ -165,9 +165,6 @@ static void DrawFlashlight( CBaseVSShaderDX12 *pShader, IMaterialVar** params, I
 //			float vPSConst[4] = {params[info.m_nDilation]->GetFloatValue(), 0.0f, 0.0f, 0.0f};
 //			DX12SetPixelShaderConstant( 0, vPSConst, 1 );
 
-			VMatrix worldToTexture;
-			ITexture *pFlashlightDepthTexture;
-			FlashlightState_t flashlightState = pShaderAPI->GetFlashlightStateEx( worldToTexture, &pFlashlightDepthTexture );
 			SetFlashLightColorFromState( flashlightState, pShaderAPI );
 
 			if( pFlashlightDepthTexture && g_pConfig->ShadowDepthTexture() && flashlightState.m_bEnableShadows )

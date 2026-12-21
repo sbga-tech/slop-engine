@@ -12,6 +12,7 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "shaderapi/ishaderapidx12.h"
 #include "tier1/KeyValues.h"
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 namespace GpuOptimizedSettings

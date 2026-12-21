@@ -2179,7 +2179,7 @@ private:
 
 
 #if PIX_ENABLE
-#	define PIXEVENT PIXEvent _pixEvent
+#	define PIXEVENT PIXEvent UNIQUE_ID	// one name per use, so a marker inside another marker's scope does not shadow it
 #else
 #	define PIXEVENT 
 #endif

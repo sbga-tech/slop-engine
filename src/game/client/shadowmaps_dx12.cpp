@@ -66,6 +66,7 @@
 #include "../../materialsystem/mod_impl/mod_dx12_host.h"
 #include "light_cull_dx12.h"
 #include "shadowmaps_csm_dx12.h"
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 
@@ -2189,12 +2190,12 @@ bool ShadowModelImmutable( const model_t *model )
 	bool immutable=studio && (studio->flags&STUDIOHDR_FLAGS_STATIC_PROP) && studio->numflexdesc==0 && !modelinfo->ModelHasMaterialProxy(model);
 	if ( immutable )
 	{
-		static CUtlVector<IMaterial *> materials;
+		static CUtlVector<IMaterial *> casterMaterials;
 		int count=modelinfo->GetModelMaterialCount(model);
-		materials.SetCount(count); modelinfo->GetModelMaterials(model,count,materials.Base());
+		casterMaterials.SetCount(count); modelinfo->GetModelMaterials(model,count,casterMaterials.Base());
 		for ( int i=0;i<count;++i )
 		{
-			IMaterial *material=materials[i];
+			IMaterial *material=casterMaterials[i];
 			bool found=false;
 			IMaterialVar *sway=material->FindVar("$treesway",&found,false);
 			if ( material->HasProxy() || (found && sway->GetIntValue()!=0) ) { immutable=false; break; }
@@ -2628,8 +2629,8 @@ bool DistributeCasters( CShadowViewData &data )
 bool TargetIdle( ShadowPage target )
 {
 	if ( !target ) return true;
-	for ( const CShadowViewData *view : g_ViewPool )
-		if ( view->leasedTargets.HasElement( target ) ) return false;
+	for ( const CShadowViewData *pooled : g_ViewPool )
+		if ( pooled->leasedTargets.HasElement( target ) ) return false;
 	return true;
 }
 // A lighting view can be READY before its queued render-target and material references are
@@ -2990,7 +2991,7 @@ bool LocalShadowRange( const LocalLight_t &local, float localNear, float &nearDe
 }
 // One face's chart projection at `size` texels (U useful). The static chart and the work chart differ only in size.
 bool LocalFaceProjection( const LocalLight_t &local, int face, int size, int useful, float nearDepth, float farDepth,
-	VMatrix &clip, float &tanRenderedHalfFov, CViewSetup &view, ShadowCasterVolume_t &volume )
+	VMatrix &clip, float &tanRenderedHalfFov, CViewSetup &viewSetup, ShadowCasterVolume_t &volume )
 {
 	VMatrix worldToView, projection;
 	Vector forward, up, right;
@@ -3027,7 +3028,7 @@ bool LocalFaceProjection( const LocalLight_t &local, int face, int size, int use
 			}
 		}
 	}
-	SetupLightView(view,local.world.origin,forward,up,projection,nearDepth,farDepth,size,false,0,tanRenderedHalfFov);
+	SetupLightView(viewSetup,local.world.origin,forward,up,projection,nearDepth,farDepth,size,false,0,tanRenderedHalfFov);
 	return ExtractVolume(clip,volume);
 }
 // Whether one of the last caster query's uncertified (animated, deforming) casters lies in the light's influence with
@@ -3260,7 +3261,7 @@ bool BuildSunSkyClip( CShadowViewData &data, const ShadowCache_t &cache, int cha
 {
 	VPROF_BUDGET( "ShadowMapsDX12::BuildSunSkyClip", "Shadowmaps" );
 	if ( data.sunSkyRegion==kSunSkyClipOff ) return false;
-	ProjectedSkyMesh_t &mesh=data.skyMesh[~uint32(chartLight) % ARRAYSIZE(data.skyMesh)];
+	ProjectedSkyMesh_t &mesh=data.skyMesh[~uint32(chartLight) % uint32(ARRAYSIZE(data.skyMesh))];
 	if ( mesh.map!=g_MapCounter || mesh.region!=data.sunSkyRegion || mesh.travel!=g_SunSky.travel ||
 		memcmp(mesh.matrix,cache.pendingMatrix,sizeof(mesh.matrix)) )
 		ProjectSunSkyMesh(mesh,cache.pendingMatrix,data.sunSkyRegion);
@@ -4422,12 +4423,12 @@ void SunProjection( float lo, float hi, const Vector &snapped, float nominalRadi
 	Vector origin=snapped+travel*(lo-1-DotProduct(snapped,travel));
 	depth[0]=0.1f; depth[1]=MAX(1.1f,hi-lo+2); depth[2]=units; depth[3]=0;
 	float rendered=ShadowMapScene_RenderedOrthoHalfExtent(nominalRadius,S,U);
-	VMatrix view,projection;
-	ShadowMapScene_BuildViewMatrix(origin,travel,basisY,view);
-	ShadowMapScene_BuildOrtho(rendered,rendered,depth[0],depth[1],projection); MatrixMultiply(projection,view,clip);
+	VMatrix viewMatrix,projection;
+	ShadowMapScene_BuildViewMatrix(origin,travel,basisY,viewMatrix);
+	ShadowMapScene_BuildOrtho(rendered,rendered,depth[0],depth[1],projection); MatrixMultiply(projection,viewMatrix,clip);
 	// Invert the known orthographic camera analytically. The general inverse's
 	// absolute 1e-5 pivot cutoff rejects valid wide cutscene cascades.
-	view.InverseTR( clipToWorld );
+	viewMatrix.InverseTR( clipToWorld );
 	for ( int row = 0; row < 3; ++row )
 	{
 		clipToWorld[row][3] += clipToWorld[row][2] * depth[0];
@@ -6595,13 +6596,13 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			out.innerConeCos=out.outerConeCos=DX12_LIGHT_POINT_OUTER_CONE;
 			out.owner=uint32(g_Locals.Count()+g_Dynamic.Count()+i);
 		}
-		DX12LightCullView view;
-		memset(&view,0,sizeof(view));
-		view.eye=setup.origin; view.forward=forward; view.right=right; view.up=up; view.worldToClip=clip;
-		view.width=setup.width; view.height=setup.height;
-		view.zNear=setup.zNear;
+		DX12LightCullView cullView;
+		memset(&cullView,0,sizeof(cullView));
+		cullView.eye=setup.origin; cullView.forward=forward; cullView.right=right; cullView.up=up; cullView.worldToClip=clip;
+		cullView.width=setup.width; cullView.height=setup.height;
+		cullView.zNear=setup.zNear;
 		DX12ViewShadowSlots slots; ShadowMapsDX12_ViewShadowSlots(slots);
-		LightCullDX12::Build(view,sourcesCount,&slots);
+		LightCullDX12::Build(cullView,sourcesCount,&slots);
 		LightCullDX12::ApplyToPacket(data->packet);
 	}
 	data->packet.viewportX=setup.x; data->packet.viewportY=setup.y; data->packet.viewportWidth=setup.width; data->packet.viewportHeight=setup.height;
@@ -7108,15 +7109,15 @@ void ShadowReportCommand( const CCommand &args )
 	const ShadowMapClientMapState &map=ShadowMapsDX12_MapState();
 	out.Printf("\"featureMap\":%s,\"runtimeActive\":%s,\"mode\":%d,\"selectedLights\":%u,\"sun\":%d,\"error\":",map.featureMap?"true":"false",map.runtimeActive?"true":"false",map.selectedMode,map.lightCount,map.sunLightIndex);
 	JsonString(out,g_Error[0]?g_Error:map.error);
-	const CViewSetup &view=data->receiver;
+	const CViewSetup &viewSetup=data->receiver;
 	out.Printf("},\"receiver\":{\"kind\":%d,\"frame\":%u,\"generation\":%u,"
 		"\"origin\":[%.9g,%.9g,%.9g],\"angles\":[%.9g,%.9g,%.9g],"
 		"\"fov\":%.9g,\"aspect\":%.9g,\"near\":%.9g,\"far\":%.9g,"
 		"\"viewport\":[%d,%d,%d,%d],\"orthographic\":%s}}\n",
 		(int)data->kind,data->lastUsedFrame,data->packet.viewGeneration,
-		view.origin.x,view.origin.y,view.origin.z,view.angles.x,view.angles.y,view.angles.z,
-		view.fov,view.m_flAspectRatio,view.zNear,view.zFar,
-		view.x,view.y,view.width,view.height,view.m_bOrtho?"true":"false");
+		viewSetup.origin.x,viewSetup.origin.y,viewSetup.origin.z,viewSetup.angles.x,viewSetup.angles.y,viewSetup.angles.z,
+		viewSetup.fov,viewSetup.m_flAspectRatio,viewSetup.zNear,viewSetup.zFar,
+		viewSetup.x,viewSetup.y,viewSetup.width,viewSetup.height,viewSetup.m_bOrtho?"true":"false");
 	if ( filesystem->WriteFile(args[1],"GAME",out) ) Msg("Shadowmaps: wrote %s\n",args[1]);
 	else Warning("Shadowmaps: cannot write %s\n",args[1]);
 	data->Release();

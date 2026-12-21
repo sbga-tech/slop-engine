@@ -20,11 +20,13 @@ $Configuration
         $EnableC++Exceptions "Yes (/EHsc)"
         $Create/UsePrecompiledHeader "Not Using Precompiled Headers"
         $ForceIncludes " "
-        $PreprocessorDefinitions "$BASE;NOMINMAX"
+        $PreprocessorDefinitions "$BASE;NOMINMAX;STRICT_WARNINGS"
     }
     $Linker
     {
         $AdditionalDependencies "$BASE d3dcompiler.lib bcrypt.lib"
+        // The prebuilt bzip2.lib ships without its PDB.
+        $AdditionalOptions "$BASE /ignore:4099"
     }
 // dxcompiler.dll compiles and reflects the SM 6.0 shaders; dxil.dll validates and signs them. Both sit beside the exe.
 $PostBuildEvent
@@ -59,6 +61,8 @@ $Project "shadercompiler3"
                 {
                     $CompileAs "Compile as C Code (/TC)"
                     $AdditionalOptions "/std:c11"
+                    // C reads the \u of \utils in the PROJECTDIR define as a universal character name.
+                    $DisableSpecificWarnings "$BASE;4429"
                 }
             }
         }

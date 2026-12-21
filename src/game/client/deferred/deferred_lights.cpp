@@ -17,6 +17,7 @@
 static Vector LightPlacement( float setback = 0.0f );
 #include "deferred/light_editor.inl"
 
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 // The client thread owns projector handles and the packed, non-projector upload list.

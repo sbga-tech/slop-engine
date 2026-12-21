@@ -17,6 +17,7 @@
 #include "fmtstr.h"
 #include "tier1/KeyValues.h"
 
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 namespace
@@ -580,7 +581,7 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	const bool ambient = s_AO.ambientOcclusion && s_AO.width > 0 && s_AO.height > 0 &&
 		s_AO.ambientOcclusion->GetActualWidth() >= s_AO.width && s_AO.ambientOcclusion->GetActualHeight() >= s_AO.height;
 	uint32 mips = 1;
-	for ( int size = MAX( w, h ); size > 1; size >>= 1 )
+	for ( int extent = MAX( w, h ); extent > 1; extent >>= 1 )
 		++mips;
 	ITexture *velocity = motion ? MotionVectorsDX12_RenderTarget() : nullptr;
 	if ( velocity && ( velocity->GetActualWidth() != scene.width || velocity->GetActualHeight() != scene.height ) )

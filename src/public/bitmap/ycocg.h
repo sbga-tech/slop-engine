@@ -49,7 +49,7 @@ byte CLAMP_BYTE( int x ) { return ( (x) < 0 ? (0) : ( (x) > 255 ? 255 : (x) ) );
 // overwrite src RGBA (32bpp) with CoCg_Y (32bpp)
 void ConvertRGBAToCoCg_Y( byte *src, ImageFormat srcImageFormat, int width, int height ) 
 {
-	int offR, offG, offB, offA;
+	int offR = 0, offG = 0, offB = 0, offA = 0;
 
 	switch ( srcImageFormat )
 	{
@@ -100,7 +100,7 @@ void ConvertRGBAToCoCg_Y( byte *src, ImageFormat srcImageFormat, int width, int 
 // overwrite src RGB (24bpp) with CoCgY (24bpp)
 void ConvertRGBToCoCgY( byte *src, ImageFormat srcImageFormat, int width, int height ) 
 {
-	int offR, offG, offB;
+	int offR = 0, offG = 0, offB = 0;
 
 	switch ( srcImageFormat )
 	{

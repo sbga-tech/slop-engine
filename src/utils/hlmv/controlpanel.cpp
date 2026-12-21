@@ -5658,7 +5658,6 @@ void ControlPanel::dumpSMD()
 
 	{
 		out.WriteText( "nodes\n" );
-		const mstudiobone_t *pbones = hdr->pBone( 0 );
 		for ( int i = 0; i < hdr->numbones(); i++ )
 		{
 			sprintf( tmp, " %i \"%s\" %i\n", i, hdr->pBone( i )->pszName(), hdr->pBone( i )->parent );
@@ -5669,7 +5668,6 @@ void ControlPanel::dumpSMD()
 
 	{
 		out.WriteText( "skeleton\ntime 0\n" );
-		const mstudiobone_t *pbones = hdr->pBone( 0 );
 		for ( int i = 0; i < hdr->numbones(); i++ )
 		{
 			matrix3x4_t pBoneMat = matBoneToWorld[i];

@@ -1095,6 +1095,18 @@ public:
 #pragma warning( disable : 4312 )	// conversion from 'unsigned int' to 'memhandle_t' of greater size
 #endif
 #endif
+
+// The imported trees predate x64 and these level 4 checks, and their sites stay as shipped. Projects we wrote define
+// STRICT_WARNINGS in their .vpc, and our files inside imported projects end their includes with
+// tier0/strict_warnings.h, so new code keeps the shadowing and narrowing checks.
+#if defined( COMPILER_MSVC64 )
+#pragma warning( disable : 4267 )	// conversion from 'size_t' to 'int', possible loss of data
+#pragma warning( disable : 4312 )	// conversion from 'int' to a pointer of greater size
+#endif
+#if !defined( STRICT_WARNINGS )
+#pragma warning( disable : 4456 4457 4458 4459 )	// declaration hides a local, a parameter, a member or a global
+#pragma warning( disable : 4838 )	// narrowing conversion in a braced initializer
+#endif
 #elif defined( COMPILER_SNC )
 #pragma diag_suppress=1700	   // warning 1700: class "%s" has virtual functions but non-virtual destructor
 // Uncomment the following line if you want to investigate a specific compiler remark without all the noise:

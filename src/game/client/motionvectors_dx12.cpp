@@ -28,6 +28,7 @@
 #include "tier1/utlhashtable.h"
 #include <cfloat>
 #include "../../materialsystem/stdshaders_dx12/cpp/dx12_effect_passes.h"
+#include "tier0/strict_warnings.h"
 
 using namespace DX12EffectPasses;
 
@@ -276,11 +277,11 @@ bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &view
 	CameraHistory &camera = s_Camera[viewModel];
 	if ( firstMain || viewModel )
 	{
-		VMatrix view, projection;
-		context->GetMatrix( MATERIAL_VIEW, &view );
+		VMatrix viewMatrix, projection;
+		context->GetMatrix( MATERIAL_VIEW, &viewMatrix );
 		context->GetMatrix( MATERIAL_PROJECTION, &projection );
 		camera.previousValid = camera.frame == frame - 1;
-		const VMatrix viewProjection = projection * view;
+		const VMatrix viewProjection = projection * viewMatrix;
 		camera.previous = camera.previousValid ? camera.current : viewProjection;
 		camera.current = viewProjection;
 		camera.frame = frame;
@@ -290,13 +291,13 @@ bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &view
 			// signed distance along the previous optical axis, using per-pixel previous clip W.
 			s_flForwardTravel = 0.f;
 			if ( camera.previousValid && !mat_motion_blur_forward_enabled.GetBool() &&
-				memcmp( view.Base(), s_MainView.Base(), sizeof( VMatrix ) ) != 0 )
+				memcmp( viewMatrix.Base(), s_MainView.Base(), sizeof( VMatrix ) ) != 0 )
 			{
 				Vector forward;
 				MatrixGetRow( camera.previous, 3, &forward );
-				s_flForwardTravel = DotProduct( forward, view.InverseTR().GetTranslation() ) + camera.previous[3][3];
+				s_flForwardTravel = DotProduct( forward, viewMatrix.InverseTR().GetTranslation() ) + camera.previous[3][3];
 			}
-			s_MainView = view;
+			s_MainView = viewMatrix;
 			s_MainProjection = projection;
 		}
 	}
@@ -365,11 +366,11 @@ void MotionVectorsDX12_EndPass( IMatRenderContext *context, bool ( *drawDirect )
 	s_pActivePass = nullptr;
 }
 
-bool MotionVectorsDX12_MainCamera( VMatrix &view, VMatrix &projection )
+bool MotionVectorsDX12_MainCamera( VMatrix &viewMatrix, VMatrix &projection )
 {
 	if ( s_Camera[0].frame != gpGlobals->framecount )
 		return false;
-	view = s_MainView;
+	viewMatrix = s_MainView;
 	projection = s_MainProjection;
 	return true;
 }

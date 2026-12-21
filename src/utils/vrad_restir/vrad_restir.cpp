@@ -289,7 +289,7 @@ static bool IsOption( const char *pArg, const char *pName )
 	return pArg && pName && !Q_stricmp( pArg, pName );
 }
 
-static bool ParseCubemapMaterials( const char *list, CUtlVector<CUtlString> &materials )
+static bool ParseCubemapMaterials( const char *list, CUtlVector<CUtlString> &cubemapMaterials )
 {
 	if ( !list || !*list || *list == '-' )
 		return false;
@@ -300,13 +300,13 @@ static bool ParseCubemapMaterials( const char *list, CUtlVector<CUtlString> &mat
 		while ( begin < end && ( *begin == ' ' || *begin == '\t' ) ) ++begin;
 		while ( begin < end && ( end[-1] == ' ' || end[-1] == '\t' ) ) --end;
 		const size_t length = end - begin;
-		if ( !length || length > MAX_PATH - sizeof( "materials/.vmt" ) || materials.Count() >= MAX_MAP_TEXDATA )
+		if ( !length || length > MAX_PATH - sizeof( "materials/.vmt" ) || cubemapMaterials.Count() >= MAX_MAP_TEXDATA )
 			return false;
 		// A list names materials exactly; it is not a glob.
 		for ( const char *p = begin; p < end; ++p )
 			if ( (unsigned char)*p < ' ' || strchr( "\"<>:|?*", *p ) )
 				return false;
-		materials[materials.AddToTail()].SetDirect( begin, int( length ) );
+		cubemapMaterials[cubemapMaterials.AddToTail()].SetDirect( begin, int( length ) );
 		if ( !comma )
 			return true;
 		begin = comma + 1;
@@ -613,8 +613,8 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 		}
 		if ( IsOption( pArg, "-restir_cubemap_materials" ) || IsOption( pArg, "-restir_cubemap_exclude" ) )
 		{
-			auto &materials = IsOption( pArg, "-restir_cubemap_exclude" ) ? options.cubemapExclude : options.cubemapMaterials;
-			if ( ++i >= argc || !ParseCubemapMaterials( argv[i], materials ) )
+			auto &target = IsOption( pArg, "-restir_cubemap_exclude" ) ? options.cubemapExclude : options.cubemapMaterials;
+			if ( ++i >= argc || !ParseCubemapMaterials( argv[i], target ) )
 			{
 				Warning( "Error: %s expects comma-separated exact material names\n", pArg );
 				return false;

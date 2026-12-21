@@ -137,7 +137,7 @@ protected:
 		int m_nIncrementalVectorIndex;
 
 	protected:
-		~CPendingRequest(); // only this object can delete itself
+		virtual ~CPendingRequest(); // only this object can delete itself
 		virtual int GetCallbackSizeBytes() OVERRIDE { return sizeof( HTTPRequestCompleted_t ); }
 		CDemoStreamHttp *m_pParent;
 		HTTPRequestHandle m_hRequest;

@@ -50,6 +50,8 @@
 # vrad_restir build trees
 /src/utils/vrad_restir/Release*/
 /src/utils/vrad_restir/Debug*/
+/src/utils/vtex/Release_launcher/
+/src/utils/vtex/Debug_launcher/
 /game/left4slop2/addons/
 /game/left4slop2/cfg/sourcemod/
 /game/left4slop2/addonlist.txt

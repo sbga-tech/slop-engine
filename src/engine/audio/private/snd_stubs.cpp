@@ -745,10 +745,10 @@ void CEngineVoiceSteam::PlayIncomingVoiceData( XUID xuid, const byte *pbData, un
 
 playvoice:
 	// Uncompress the voice data
+#ifdef SND_VOICE_LOG_DEBUG
 	char pbUncompressedVoice[ 11025 * 2 ];
 	uint32 numUncompressedBytes = 0;
 
-#ifdef SND_VOICE_LOG_DEBUG
 	if ( snd_voice_log.GetInt() == SND_VOICE_LOG_TEST_PLAYBACK_LOG )
 	{
 		const int nVoiceLogFreq = 11025;

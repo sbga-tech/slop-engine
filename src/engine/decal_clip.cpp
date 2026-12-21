@@ -192,9 +192,9 @@ void R_DecalComputeBasis( Vector const& surfaceNormal, Vector const* pSAxis,
 {
 	// s, t, textureSpaceNormal (T cross S = textureSpaceNormal(N))
 	//   N     
-	//   \   
-	//    \     
-	//     \  
+	//   '\'
+	//    '\'
+	//     '\'
 	//      |---->S
 	//      | 
 	//		|  

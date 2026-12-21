@@ -439,7 +439,7 @@ int CubemapOverrides::CloneTexture( int original, int probe, const char *map, co
 }
 
 bool CubemapOverrides::BindFaces( const dface_t *source, int count, const char *map,
-    const CUtlVector<const char *> &materials, const CUtlVector<Vector> &probes, CUtlVector<dface_t> &faces, int &bound )
+    const CUtlVector<const char *> &materialNames, const CUtlVector<Vector> &probes, CUtlVector<dface_t> &faces, int &bound )
 {
     const dmodel_t &world = dmodels[0];
     if (count > MAX_MAP_FACES || world.firstface < 0 || world.firstface > count || world.numfaces < 0 ||
@@ -453,8 +453,8 @@ bool CubemapOverrides::BindFaces( const dface_t *source, int count, const char *
         if (face.texinfo >= texinfo.Count()) return Fail("invalid world face texinfo for cubemap binding");
         const texinfo_t &info = texinfo[face.texinfo];
         if (info.flags & skipFlags) continue;
-        if (!materials.IsValidIndex(info.texdata)) return Fail("invalid world face texdata for cubemap binding");
-        const char *material = materials[info.texdata];
+        if (!materialNames.IsValidIndex(info.texdata)) return Fail("invalid world face texdata for cubemap binding");
+        const char *material = materialNames[info.texdata];
         if (!material) continue;
         const int probe = ClosestCubemap(face,probes);
         if (probe < 0) return Fail("invalid world face winding for cubemap binding");
@@ -505,10 +505,10 @@ bool CubemapOverrides::Build( const ReSTIROptions &options )
         if (index == eligibility.InvalidIndex()) eligibility.Insert(material.String(),0);
         else eligibility[index] = 0;
     }
-    CUtlVector<const char *> materials; materials.SetCount(numtexdata);
+    CUtlVector<const char *> materialNames; materialNames.SetCount(numtexdata);
     for (int i = 0; i < numtexdata; ++i)
     {
-        materials[i] = nullptr;
+        materialNames[i] = nullptr;
         const int id = dtexdata[i].nameStringTableID;
         if (!g_TexDataStringTable.IsValidIndex(id) || !g_TexDataStringData.IsValidIndex(g_TexDataStringTable[id]))
             return Fail("invalid BSP texture string offset for cubemap binding");
@@ -521,7 +521,7 @@ bool CubemapOverrides::Build( const ReSTIROptions &options )
             match = eligibility.Insert(name,-1);
         }
         if (eligibility[match] < 0) eligibility[match] = ReSTIR_CanBindMaterialCubemap(name) ? 1 : 0;
-        if (eligibility[match]) materials[i] = name;
+        if (eligibility[match]) materialNames[i] = name;
     }
     char map[MAX_PATH]; V_FileBase(options.mapPath.String(),map,sizeof(map)); V_strlower(map);
     CUtlVector<Vector> probes; probes.SetCount(g_nCubemapSamples);
@@ -532,13 +532,13 @@ bool CubemapOverrides::Build( const ReSTIROptions &options )
     }
     int hdrBound = 0, ldrBound = 0;
     // dfaces_hdr already holds the loaded LDR stand-in when the input is LDR-only.
-	if ( !BindFaces( dfaces_hdr, numfaces_hdr, map, materials, probes, hdrFaces, hdrBound ) )
+	if ( !BindFaces( dfaces_hdr, numfaces_hdr, map, materialNames, probes, hdrFaces, hdrBound ) )
 		return false;
 	// Reuse the binding only for byte-identical face arrays; never assume LDR indices match.
     const bool identicalFaces = numfaces > 0 && numfaces == numfaces_hdr &&
         !memcmp(dfaces,dfaces_hdr,numfaces*sizeof(dface_t));
     if (identicalFaces) ldrBound = hdrBound;
-	else if ( numfaces && !BindFaces( dfaces, numfaces, map, materials, probes, ldrFaces, ldrBound ) )
+	else if ( numfaces && !BindFaces( dfaces, numfaces, map, materialNames, probes, ldrFaces, ldrBound ) )
 		return false;
 	Msg("Hlight: cubemaps bound %d HDR faces and %d LDR faces (%d texinfo clones, %d material patches)\n",hdrBound,ldrBound,
         infos.Count(),textures.Count());

@@ -204,6 +204,7 @@ void CTSF::Shutdown()
 	UninitThreadMgrSink();
 	ReleaseInterfaces();
 	int nRef = Release();
+	NOTE_UNUSED( nRef );
 
 	Assert( nRef == 0 );
 }

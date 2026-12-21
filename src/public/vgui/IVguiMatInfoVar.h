@@ -17,6 +17,9 @@ public:
 	virtual void SetIntValue ( int val ) = 0;
 
 	// todo: if you need to add more IMaterialVar functions add them here
+
+	// Last, so the slots above keep their place; callers delete the wrapper through this interface.
+	virtual ~IVguiMatInfoVar() {}
 };
 
 #endif //IVGUIMATINFOVAR_H

@@ -6861,6 +6861,7 @@ void CDirector::FireGameEvent( IGameEvent *gameEvent )
 	else if ( FStrEq( gameEvent->GetName(), "player_first_spawn" ) )
 	{
 		CTerrorPlayer *player = ToTerrorPlayer( UTIL_PlayerByUserId( gameEvent->GetInt( "userid" ) ) );
+		NOTE_UNUSED( player );
 
 #ifdef ENABLE_FILE_CONSISTENCY
 		if ( player && !player->IsBot() )

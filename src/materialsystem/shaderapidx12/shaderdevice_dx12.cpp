@@ -2031,8 +2031,8 @@ void CCommandRecorderDX12::Replay( ID3D12GraphicsCommandList *list, ID3D12Device
 			for ( unsigned i = 0; i < 8; ++i, dst.ptr += stride )
 			{
 				const UINT slot = stage * 8 + i;
-				const bool bound = ( live & ( 1u << i ) ) != 0;
-				const D3D12_CONSTANT_BUFFER_VIEW_DESC view{ bound ? constants.addresses[slot] : zero, bound ? constants.sizes[slot] : 256u };
+				const bool isLive = ( live & ( 1u << i ) ) != 0;
+				const D3D12_CONSTANT_BUFFER_VIEW_DESC view{ isLive ? constants.addresses[slot] : zero, isLive ? constants.sizes[slot] : 256u };
 				device->CreateConstantBufferView( &view, dst );
 			}
 			break;
@@ -4427,7 +4427,7 @@ void CShaderDeviceDX12::DestroyStaticMesh( IMesh *pMesh )
 {
 	CGeometryTransactionDX12 transaction;
 	transaction.Begin();
-	delete pMesh;
+	delete static_cast<CMeshDX12 *>( pMesh );
 }
 
 IVertexBuffer *CShaderDeviceDX12::CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char * )
@@ -4439,7 +4439,7 @@ void CShaderDeviceDX12::DestroyVertexBuffer( IVertexBuffer *pBuffer )
 {
 	CGeometryTransactionDX12 transaction;
 	transaction.Begin();
-	delete pBuffer;
+	delete static_cast<CVertexBufferDX12 *>( pBuffer );
 }
 
 IIndexBuffer *CShaderDeviceDX12::CreateIndexBuffer( ShaderBufferType_t type, MaterialIndexFormat_t fmt, int nIndexCount, const char * )
@@ -4451,7 +4451,7 @@ void CShaderDeviceDX12::DestroyIndexBuffer( IIndexBuffer *pBuffer )
 {
 	CGeometryTransactionDX12 transaction;
 	transaction.Begin();
-	delete pBuffer;
+	delete static_cast<CIndexBufferDX12 *>( pBuffer );
 }
 
 //-----------------------------------------------------------------------------

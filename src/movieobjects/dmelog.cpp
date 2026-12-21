@@ -2064,7 +2064,7 @@ void InitBounds< Quaternion >( float &mins, float &maxs )
 }
 
 template< class T >
-void CDmeTypedLogLayer< T >::CompressValues( CDmaArray< T > &stream, CUtlBinaryBlock &block, float flMaxError = 0.1f )
+void CDmeTypedLogLayer< T >::CompressValues( CDmaArray< T > &stream, CUtlBinaryBlock &block, float flMaxError )
 {
 	// Don't bother
 	if ( stream.Count() <= 2 )
@@ -5190,61 +5190,61 @@ static void SpewKey( const T& )
 }
 
 template<>
-static void SpewKey<float>( const float& val )
+void SpewKey<float>( const float& val )
 {
 	Msg( "%f", val );
 }
 
 template<>
-static void SpewKey<int>( const int& val )
+void SpewKey<int>( const int& val )
 {
 	Msg( "%d", val );
 }
 
 template<>
-static void SpewKey<Vector2D>( const Vector2D& val )
+void SpewKey<Vector2D>( const Vector2D& val )
 {
 	Msg( "%f,%f", val.x, val.y );
 }
 
 template<>
-static void SpewKey<Vector4D>( const Vector4D& val )
+void SpewKey<Vector4D>( const Vector4D& val )
 {
 	Msg( "%f,%f,%f,%f", val.x, val.y, val.z, val.w );
 }
 
 template<>
-static void SpewKey<DmeTime_t>( const DmeTime_t& val )
+void SpewKey<DmeTime_t>( const DmeTime_t& val )
 {
 	Msg( "%d", val.GetTenthsOfMS() );
 }
 
 template<>
-static void SpewKey<bool>( const bool& val )
+void SpewKey<bool>( const bool& val )
 {
 	Msg( "%s", val ? "true" : "false" );
 }
 
 template<>
-static void SpewKey<Color>( const Color& val )
+void SpewKey<Color>( const Color& val )
 {
 	Msg( "%08x", val.GetRawColor() );
 }
 
 template< >
-static void SpewKey( const Vector& val )
+void SpewKey( const Vector& val )
 {
 	Msg( "[%f %f %f]", val.x, val.y, val.z );
 }
 
 template< >
-static void SpewKey( const Quaternion& val )
+void SpewKey( const Quaternion& val )
 {
 	Msg( "[%f %f %f %f]", val.x, val.y, val.z, val.w );
 }
 
 template< >
-static void SpewKey( const QAngle& val )
+void SpewKey( const QAngle& val )
 {
 	Msg( "[%f %f %f]", val.x, val.y, val.z );
 }
@@ -6809,7 +6809,7 @@ void CDmeTypedLog< T >::GetValue( DmeTime_t time, CDmAttribute *pAttr, uint inde
 }
 
 template< class T >
-void CDmeTypedLog< T >::GetValueSkippingTopmostLayer( DmeTime_t time, CDmAttribute *pAttr, uint index = 0 ) const 
+void CDmeTypedLog< T >::GetValueSkippingTopmostLayer( DmeTime_t time, CDmAttribute *pAttr, uint index ) const
 {
 	CUtlVector< int > layers;
 	FindLayersForTime( time, layers );

@@ -6,8 +6,12 @@
 
 #if defined( _WIN32 ) && !defined( _X360 ) && !defined( DX_TO_GL_ABSTRACTION )
 #include <windows.h>
+// The 2010 DirectX SDK headers repeat error codes that the Windows SDK's winerror.h now defines.
+#pragma warning( push )
+#pragma warning( disable : 4005 )
 #include "../dx9sdk/include/d3d9types.h"
 #include "dx11sdk/d3d11.h"
+#pragma warning( pop )
 #endif
 #include "bitmap/imageformat.h"
 #include "basetypes.h"

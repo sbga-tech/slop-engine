@@ -20,6 +20,9 @@ public:
 	virtual int GetNumAnimationFrames ( ) = 0;
 
 	// todo: if you need to add more IMaterial functions add them here
+
+	// Last, so the slots above keep their place; callers delete the wrapper through this interface.
+	virtual ~IVguiMatInfo() {}
 };
 
 #endif //IVGUIMATINFO_H

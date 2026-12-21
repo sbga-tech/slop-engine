@@ -31,7 +31,7 @@ ThreadLocalStorage::ThreadLocalStorage()
 #endif
 }
 
-ThreadLocalStorage::~ThreadLocalStorage()
+ThreadLocalStorage::~ThreadLocalStorage() noexcept(false)
 {
 #ifdef HAS_WINTHREADS
 	if (!TlsFree(m_index))

@@ -2,6 +2,7 @@
 // CCascadeLightManager feeds them) fitted for the DX12 shadow maps; see shadowmaps_csm_dx12.h.
 #include "cbase.h"
 #include "shadowmaps_csm_dx12.h"
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 ConVar r_csm_max_shadow_dist( "r_csm_max_shadow_dist", "560", FCVAR_ARCHIVE,

@@ -778,6 +778,8 @@ bool CSourceAppSystemGroup::Create()
 	// See if we're running panorama
 	bool bPanorama = false;
 	bool bScaleform = false;
+	NOTE_UNUSED( bPanorama );
+	NOTE_UNUSED( bScaleform );
 #ifdef INCLUDE_SCALEFORM
 	bScaleform = true;
 #endif

@@ -279,6 +279,7 @@ unsigned int CReSTIRVulkanDevice::Impl::MemoryType( unsigned int bits, VkMemoryP
 			if ( bits & ( 1u << i ) )
 				return i;
 	Error( "VRAD ReSTIR: no compatible GPU memory type bits=0x%08x required=0x%08x\n", bits, (unsigned int)required );
+	return 0;
 }
 
 int CReSTIRVulkanDevice::Impl::AddBuffer( VkDeviceSize bytes, bool useSceneHeap, VkBufferUsageFlags extraUsage )

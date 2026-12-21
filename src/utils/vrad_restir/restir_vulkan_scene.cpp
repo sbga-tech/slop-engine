@@ -167,15 +167,15 @@ void CReSTIRVulkanDevice::Impl::BuildAcceleration()
 	instances.SetCount( blas.Count() );
 	FOR_EACH_VEC( blas, i )
 	{
-		VkAccelerationStructureInstanceKHR &instance = instances[i];
-		memset( &instance, 0, sizeof( instance ) );
-		instance.transform.matrix[0][0] = instance.transform.matrix[1][1] = instance.transform.matrix[2][2] = 1;
-		instance.instanceCustomIndex = blas[i].firstPrimitive;
-		instance.mask = blas[i].mask;
-		instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+		VkAccelerationStructureInstanceKHR &tlasInstance = instances[i];
+		memset( &tlasInstance, 0, sizeof( tlasInstance ) );
+		tlasInstance.transform.matrix[0][0] = tlasInstance.transform.matrix[1][1] = tlasInstance.transform.matrix[2][2] = 1;
+		tlasInstance.instanceCustomIndex = blas[i].firstPrimitive;
+		tlasInstance.mask = blas[i].mask;
+		tlasInstance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
 		VkAccelerationStructureDeviceAddressInfoKHR address = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
 		address.accelerationStructure = blas[i].handle;
-		instance.accelerationStructureReference = getAccelerationAddress( device, &address );
+		tlasInstance.accelerationStructureReference = getAccelerationAddress( device, &address );
 	}
 	Upload( instanceBuffer, instances.Base(), (VkDeviceSize)instances.Count() * sizeof( VkAccelerationStructureInstanceKHR ) );
 	Wait();

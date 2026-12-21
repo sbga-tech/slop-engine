@@ -23,6 +23,7 @@
 
 #include <cmath>
 // memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 namespace

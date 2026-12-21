@@ -141,9 +141,9 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 		}
 		else if ( params[CLOAKPASSENABLED]->GetIntValue() )
 		{
-			CloakBlendedPassVars_t info;
-			SetupVarsCloakBlendedPass( info );
-			InitParamsCloakBlendedPass( this, params, pMaterialName, info );
+			CloakBlendedPassVars_t cloakInfo;
+			SetupVarsCloakBlendedPass( cloakInfo );
+			InitParamsCloakBlendedPass( this, params, pMaterialName, cloakInfo );
 		}
 
 		// Emissive Scroll Pass
@@ -153,9 +153,9 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 		}
 		else if ( params[EMISSIVEBLENDENABLED]->GetIntValue() )
 		{
-			EmissiveScrollBlendedPassVars_t info;
-			SetupVarsEmissiveScrollBlendedPass( info );
-			InitParamsEmissiveScrollBlendedPass( this, params, pMaterialName, info );
+			EmissiveScrollBlendedPassVars_t emissiveInfo;
+			SetupVarsEmissiveScrollBlendedPass( emissiveInfo );
+			InitParamsEmissiveScrollBlendedPass( this, params, pMaterialName, emissiveInfo );
 		}
 	}
 
@@ -188,17 +188,17 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 		// Cloak Pass
 		if ( params[CLOAKPASSENABLED]->GetIntValue() )
 		{
-			CloakBlendedPassVars_t info;
-			SetupVarsCloakBlendedPass( info );
-			InitCloakBlendedPass( this, params, info );
+			CloakBlendedPassVars_t cloakInfo;
+			SetupVarsCloakBlendedPass( cloakInfo );
+			InitCloakBlendedPass( this, params, cloakInfo );
 		}
 
 		// Emissive Scroll Pass
 		if ( params[EMISSIVEBLENDENABLED]->GetIntValue() )
 		{
-			EmissiveScrollBlendedPassVars_t info;
-			SetupVarsEmissiveScrollBlendedPass( info );
-			InitEmissiveScrollBlendedPass( this, params, info );
+			EmissiveScrollBlendedPassVars_t emissiveInfo;
+			SetupVarsEmissiveScrollBlendedPass( emissiveInfo );
+			InitEmissiveScrollBlendedPass( this, params, emissiveInfo );
 		}
 	}
 

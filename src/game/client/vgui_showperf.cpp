@@ -27,6 +27,7 @@
 #include "shaderapi/ishaderapidx12.h"
 #include "../../materialsystem/mod_impl/imatgpu_dx12.h"
 
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 static ConVar cl_showperf( "cl_showperf", "0", FCVAR_ARCHIVE,

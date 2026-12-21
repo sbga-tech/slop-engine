@@ -15,7 +15,7 @@ $Configuration
 		$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
 		$ForceIncludes " "
 		$AdditionalOptions "$BASE /std:c++17"
-		$PreprocessorDefinitions "$BASE;NOMINMAX"
+		$PreprocessorDefinitions "$BASE;NOMINMAX;STRICT_WARNINGS"
 		$AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;$SRCDIR"
 	}
 }

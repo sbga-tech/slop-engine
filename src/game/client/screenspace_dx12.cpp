@@ -31,6 +31,7 @@
 #include <d3d12.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 extern ConVar building_cubemaps;
@@ -484,7 +485,7 @@ void ScreenSpaceDX12_InvalidateVolumetricHistory()
 	s_VolumeHistoryFrame = -1;
 }
 
-void ScreenSpaceDX12_BeginVolumetrics( const CViewSetup &view )
+void ScreenSpaceDX12_BeginVolumetrics( const CViewSetup &viewSetup )
 {
 	if ( !ScreenSpaceDX12_Available() || ScreenSpaceDX12_ContactDebug() ||
 	    !r_volumetric.GetBool() || CurrentViewID() != VIEW_MAIN ||

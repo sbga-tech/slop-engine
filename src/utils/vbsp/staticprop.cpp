@@ -1038,7 +1038,7 @@ bool LoadSPCombineRules( void )
 
 				if ( vecUniqueModelNames.Count() && vecUniqueModelNames.Find( newPeer->m_szMdlName ) != -1 )
 				{
-					Error( "Model %s in group %s cannot be defined twice!\n", newPeer->m_szMdlName, pNewGroup->m_szGroupName.Get() );
+					Error( "Model %s in group %s cannot be defined twice!\n", newPeer->m_szMdlName.Get(), pNewGroup->m_szGroupName.Get() );
 				}
 				else
 				{

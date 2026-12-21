@@ -20,6 +20,7 @@
 #include "view_shared.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 static IShaderAPIDX12 *s_pShaderAPIDX12 = nullptr;

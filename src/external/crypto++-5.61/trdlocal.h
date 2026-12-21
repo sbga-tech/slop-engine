@@ -28,7 +28,7 @@ public:
 	};
 
 	ThreadLocalStorage();
-	~ThreadLocalStorage();
+	~ThreadLocalStorage() noexcept(false);
 
 	void SetValue(void *value);
 	void *GetValue() const;

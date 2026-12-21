@@ -697,6 +697,7 @@ void CSysSessionBase::ReceiveMessage( KeyValues *msg, bool bValidatedLobbyMember
 	if ( !Q_stricmp( "SysSession::Quit", szMsg ) )
 	{
 		XUID xuidMachine = msg->GetUint64( "id" );
+		NOTE_UNUSED( xuidMachine );
 		Assert( xuidMachine == xuidSrc );
 		// assuming that xuidMachine and xuid of primary user are same
 		OnPlayerLeave( xuidSrc );

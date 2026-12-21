@@ -14,6 +14,7 @@
 #include "../../materialsystem/mod_impl/imatgpu_dx12.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/strict_warnings.h"
 #include "tier0/memdbgon.h"
 
 ConVar mat_pbr_showgbuffer( "mat_pbr_showgbuffer", "0", FCVAR_CHEAT,

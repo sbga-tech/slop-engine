@@ -769,7 +769,7 @@ struct EmitSound_t
 		m_bWarnOnDirectWaveReference( false ),
 		m_nSpeakerEntity( -1 ),
 		m_UtlVecSoundOrigin(),
-		m_hSoundScriptHandle( -1 )
+		m_hSoundScriptHandle( SOUNDEMITTER_INVALID_HANDLE )
 	{
 	}
 

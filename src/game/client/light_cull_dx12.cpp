@@ -6,6 +6,7 @@
 #include "shadowmap_bsp.h"
 #include "tier0/fasttimer.h"
 #include "tier0/vprof.h"
+#include "tier0/strict_warnings.h"
 
 ConVar r_pbr_light_cull( "r_pbr_light_cull", "1", FCVAR_CHEAT,
 	"Skip lights outside each screen tile", true, 0, true, 1 );

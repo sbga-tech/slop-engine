@@ -105,14 +105,14 @@ TEMPLATE_STATIC void SharedVar_MakeEmpty( Type *pValue, int iCount = 1 )
 
 // EHANDLE Save/Restore specializations
 template<>
-SELECTOR TEMPLATE_STATIC void SharedVar_Save<EHANDLE>( ISave *pSave, EHANDLE *pValue, int iCount )
+SELECTOR void SharedVar_Save<EHANDLE>( ISave *pSave, EHANDLE *pValue, int iCount )
 {
 	pSave->WriteInt( &iCount );
 	pSave->WriteEHandle( pValue, iCount );
 }
 
 template<>
-SELECTOR TEMPLATE_STATIC void SharedVar_Restore<EHANDLE>( IRestore *pRestore, EHANDLE *pValue )
+SELECTOR void SharedVar_Restore<EHANDLE>( IRestore *pRestore, EHANDLE *pValue )
 {
 	int iCount = pRestore->ReadInt();
 	pRestore->ReadEHandle( pValue, iCount );

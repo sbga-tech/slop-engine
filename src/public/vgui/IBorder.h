@@ -55,6 +55,9 @@ public:
 	};
 
 	virtual bool PaintFirst( void ) = 0;
+
+	// Last, so the slots above keep their place; the scheme deletes its borders through this interface.
+	virtual ~IBorder() {}
 };
 
 } // namespace vgui

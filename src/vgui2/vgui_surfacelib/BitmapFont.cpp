@@ -147,6 +147,7 @@ bool CBitmapFont::Create( const char *pFontFilename, float scalex, float scaley,
 #else
 			const bool s_bTextMode = false;
 #endif
+			NOTE_UNUSED( s_bTextMode );
 
 #if defined( _DEBUG ) && !defined( POSIX )
 			if ( ( pFontTable->m_pBitmapFont->m_PageWidth != pFontTable->m_pTexture->GetActualWidth() ||

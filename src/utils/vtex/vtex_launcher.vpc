@@ -10,6 +10,25 @@ $Macro OUTBINNAME	"vtex"
 
 $Include "$SRCDIR\vpc_scripts\source_exe_con_win32_base.vpc"
 
+// The DLL project lives in this folder too; keep the two build trees apart.
+$Configuration	"Debug"
+{
+	$General
+	{
+		$OutputDirectory			".\Debug_launcher$PLATSUBDIR"
+		$IntermediateDirectory	".\Debug_launcher$PLATSUBDIR"
+	}
+}
+
+$Configuration	"Release"
+{
+	$General
+	{
+		$OutputDirectory			".\Release_launcher$PLATSUBDIR"
+		$IntermediateDirectory	".\Release_launcher$PLATSUBDIR"
+	}
+}
+
 $Configuration
 {
 	$Compiler

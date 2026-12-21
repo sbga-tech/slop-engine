@@ -56,7 +56,7 @@ $Configuration
 		$SystemLibraries				"iconv" [$OSXALL]
 		$SystemLibraries				"SDL2;rt;openal" [$LINUXALL && !$DEDICATED]
 		$GCC_ExtraLinkerFlags			"-L/usr/lib32 -L/usr/lib" [$LINUXALL]
-		$AdditionalOptions				"$BASE /nodefaultlib:msvcrt.lib" [$WINDOWS]
+		$AdditionalOptions				"$BASE /nodefaultlib:msvcrt.lib /ignore:4099" [$WINDOWS]	// the prebuilt bzip2.lib ships without its PDB
 	}
 }
 

@@ -1886,7 +1886,7 @@ bool CZipPackFile::Prepare( int64 fileLen, int64 nFileOfs )
 		unsigned int nBytes = (unsigned int)( fileLen - offset );
 		char *pTemp = (char *)_alloca( nBytes );
 		ReadFromPack( -1, pTemp, -1, nBytes, offset );
-		while ( offset <= fileLen - sizeof( ZIP_EndOfCentralDirRecord ) )
+		while ( offset <= fileLen - (int64)sizeof( ZIP_EndOfCentralDirRecord ) )
 		{
 			memcpy( &rec, pTemp, sizeof( ZIP_EndOfCentralDirRecord ) );
 			m_swap.SwapFieldsToTargetEndian( &rec );

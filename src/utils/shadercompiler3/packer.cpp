@@ -1109,13 +1109,13 @@ void run(const fs::path &root, const fs::path &staging, const fs::path &game) {
                 if (sh.rtvMask >= 0) {
                     int mask = 0;
                     for (unsigned i = 0; i < desc.OutputParameters; ++i) {
-                        D3D12_SIGNATURE_PARAMETER_DESC output{};
-                        if (FAILED(reflection->GetOutputParameterDesc(i, &output)))
+                        D3D12_SIGNATURE_PARAMETER_DESC outputDesc{};
+                        if (FAILED(reflection->GetOutputParameterDesc(i, &outputDesc)))
                             throw std::runtime_error("Cannot reflect pixel output: " + sh.logical);
-                        if (output.SystemValueType == D3D_NAME_TARGET) {
-                            if (output.SemanticIndex >= 8)
+                        if (outputDesc.SystemValueType == D3D_NAME_TARGET) {
+                            if (outputDesc.SemanticIndex >= 8)
                                 throw std::runtime_error("Pixel output slot exceeds RTV range: " + sh.logical);
-                            mask |= 1 << output.SemanticIndex;
+                            mask |= 1 << outputDesc.SemanticIndex;
                         }
                     }
                     if (mask != sh.rtvMask)

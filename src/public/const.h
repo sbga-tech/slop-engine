@@ -167,7 +167,8 @@
 #ifdef PORTAL2
 #define FL_UNPAINTABLE			(1<<32) // Unpaintable entities!
 #else
-#define FL_FREEZING				(1<<32) // We're becoming frozen!
+// m_fFlags has 32 bits. The original (1<<32) has always compiled to 0, so the flag is never set or seen.
+#define FL_FREEZING				0 // We're becoming frozen!
 #endif
 
 // edict->movetype values
