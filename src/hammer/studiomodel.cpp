@@ -573,6 +573,34 @@ void StudioModel::SetupModel ( int bodypart )
 
 
 //-----------------------------------------------------------------------------
+// Purpose: Draws the model at its current pose into the bound depth target. The caller owns the depth material override.
+//-----------------------------------------------------------------------------
+void StudioModel::DrawDepth()
+{
+	studiohdr_t *pStudioHdr = GetStudioRenderHdr();
+	if ( !pStudioHdr || pStudioHdr->numbodyparts == 0 )
+		return;
+
+	DrawModelInfo_t info;
+	info.m_pStudioHdr = pStudioHdr;
+	info.m_pHardwareData = GetHardwareData();
+	info.m_Decals = STUDIORENDER_DECAL_INVALID;
+	info.m_Skin = m_skinnum;
+	info.m_Body = m_bodynum;
+	info.m_HitboxSet = 0;
+	info.m_pClientEntity = NULL;
+	info.m_Lod = -1;
+	info.m_pColorMeshes = NULL;
+
+	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
+	CMatRenderData< matrix3x4a_t > rdBoneToWorld( pRenderContext, GetStudioHdr()->numbones() );
+	SetUpBones( true, rdBoneToWorld.Base() );
+	g_pStudioRender->DrawModel( NULL, info, rdBoneToWorld.Base(), NULL, NULL, m_origin,
+		STUDIORENDER_DRAW_ENTIRE_MODEL | STUDIORENDER_SHADOWDEPTHTEXTURE );
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void StudioModel::DrawModel3D( CRender3D *pRender, const Color &color, float flAlpha, bool bWireframe )

@@ -10,6 +10,7 @@
 #include "MessageWnd.h"
 #include "mainfrm.h"
 #include "GlobalFunctions.h"
+#include "mcp/automation.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -94,6 +95,8 @@ void CMessageWnd::CreateMessageWindow( CMDIFrameWnd *pwndParent, CRect &rect )
 //-----------------------------------------------------------------------------
 void CMessageWnd::AddMsg(MWMSGTYPE type, TCHAR* msg)
 {
+	automation::on_hammer_message( type == mwError ? "error" : type == mwWarning ? "warning" : "status", msg );
+
 	if ( bDestroyed )
 		return;
 

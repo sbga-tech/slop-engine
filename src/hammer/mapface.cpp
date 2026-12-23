@@ -25,6 +25,7 @@
 #include "camera.h"
 #include "options.h"
 #include "hammer.h"
+#include "lightpreview.h"
 
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -198,21 +199,17 @@ void CMapFace::UpdateFaceFlags( void )
 {
 	char tname[2048];
 	GetTextureName( tname );
-	m_nFaceFlags = 0;
+	m_nFaceFlags = V_stristr( tname, "toolsskybox" ) ? FACE_FLAGS_SKY : 0;
 	if (strstr(tname,"tools"))
 	{
 		if ( strstr( tname, "blocklight" ) )
 		{
 			m_nFaceFlags |= FACE_FLAGS_NODRAW_IN_LPREVIEW;
 		}					 
-		if ( strstr( tname, "skybox") )
-		{
-			m_nFaceFlags |= FACE_FLAGS_NOSHADOW;
-		}					 
 		for(int i=0;i<NELEMS(InvisToolTextures); i++)
 			if (strstr( tname, InvisToolTextures[i] ) )
 			{
-				m_nFaceFlags |= FACE_FLAGS_NODRAW_IN_LPREVIEW | FACE_FLAGS_NOSHADOW;
+				m_nFaceFlags |= FACE_FLAGS_NODRAW_IN_LPREVIEW;
 				break;
 			}
 	}
@@ -846,7 +843,7 @@ int CMapFace::GetTextureAlignment(void) const
 //			TopLeft - 
 //			BottomRight - 
 //-----------------------------------------------------------------------------
-void CMapFace::GetTextureExtents(Extents_t Extents, Vector2D & TopLeft, Vector2D & BottomRight) const
+void CMapFace::GetTextureExtents(const Extents_t Extents, Vector2D & TopLeft, Vector2D & BottomRight) const
 {
 	BOOL bFirst = TRUE;
 
@@ -933,7 +930,7 @@ void CMapFace::GetFaceExtents(Extents_t Extents) const
 // Input  : eJustification - 
 //			Extents - 
 //-----------------------------------------------------------------------------
-void CMapFace::JustifyTextureUsingExtents(TextureJustification_t eJustification, Extents_t Extents)
+void CMapFace::JustifyTextureUsingExtents(TextureJustification_t eJustification, const Extents_t Extents)
 {
 	Vector2D Center;
 
@@ -1135,18 +1132,6 @@ void CMapFace::CalcPlaneFromFacePoints(void)
 	}
 }
 
-
-void CMapFace::AddShadowingTriangles( CUtlVector<Vector> &tri_list )
-{
-	// create a fan
-	if (! (m_nFaceFlags & FACE_FLAGS_NOSHADOW ))
-		for(int i=2;i<nPoints;i++)
-		{
-			tri_list.AddToTail( Points[0] );
-			tri_list.AddToTail( Points[i-1] );
-			tri_list.AddToTail( Points[i] );
-		}
-}
 
 #ifdef DEBUGPTS
 void CMapFace::DebugPoints(void)
@@ -1601,7 +1586,7 @@ void CMapFace::ComputeColor( CRender3D* pRender, bool bRenderAsSelected,
 	pColor[3] = m_uchAlpha;
 
 	float fShade;
-	if (!ignoreLighting)
+	if (!ignoreLighting && eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW)
 		fShade = pRender->LightPlane(plane.normal);
 	else
 		fShade = 1.0;
@@ -1610,8 +1595,7 @@ void CMapFace::ComputeColor( CRender3D* pRender, bool bRenderAsSelected,
 	{
 	case RENDER_MODE_TEXTURED:
 	case RENDER_MODE_TEXTURED_SHADED:
-	case RENDER_MODE_LIGHT_PREVIEW2:
-	case RENDER_MODE_LIGHT_PREVIEW_RAYTRACED:
+	case RENDER_MODE_LIGHT_PREVIEW:
 		Modulate( pColor, fShade );
 		break;
 
@@ -1693,8 +1677,7 @@ static bool ModeUsesTextureCoords(EditorRenderMode_t mode)
 		(mode == RENDER_MODE_TEXTURED) ||
 		(mode == RENDER_MODE_LIGHTMAP_GRID) || 
 		(mode == RENDER_MODE_TEXTURED_SHADED) ||
-		(mode == RENDER_MODE_LIGHT_PREVIEW2) ||
-		(mode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED)
+		(mode == RENDER_MODE_LIGHT_PREVIEW)
 		);
 }
 
@@ -1721,8 +1704,8 @@ void CMapFace::DrawFace( Color &pColor, EditorRenderMode_t mode )
 #endif
 
 
-	// don't draw no draws in ray tracced mode
-	if ( mode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED )
+	// The lit preview leaves out faces the compiled map does not draw.
+	if ( mode == RENDER_MODE_LIGHT_PREVIEW )
 	{
 		if ( m_nFaceFlags & FACE_FLAGS_NODRAW_IN_LPREVIEW )
 			return;
@@ -2368,7 +2351,8 @@ void CMapFace::RenderVertices(CRender *pRender)
 //-----------------------------------------------------------------------------
 void CMapFace::Render3D( CRender3D *pRender )
 {
-	if (nPoints == 0)
+	if (nPoints == 0 || ( pRender->HideToolFaces() &&
+		( !V_strnicmp( texture.texture, "tools/", 6 ) || !V_strnicmp( texture.texture, "tools\\", 6 ) ) ))
 	{
 		return;
 	}
@@ -2378,7 +2362,7 @@ void CMapFace::Render3D( CRender3D *pRender )
 	//
 	EditorRenderMode_t eCurrentRenderMode = pRender->GetCurrentRenderMode();
 
-	if ( eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED )
+	if ( eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW )
 	{
 		if ( m_nFaceFlags & FACE_FLAGS_NODRAW_IN_LPREVIEW )
 			return;
@@ -2396,6 +2380,10 @@ void CMapFace::Render3D( CRender3D *pRender )
 	}
 
 	if ( !Options.general.bShowNoDrawBrushes && eSolidSelectionState == SELECT_NONE && m_pTexture == g_Textures.GetNoDrawTexture() )
+		return;
+
+	if ( eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW && IsSky() && LightPreview::HasSky() &&
+		eSolidSelectionState == SELECT_NONE && eFaceSelectionState == SELECT_NONE )
 		return;
 
 	//

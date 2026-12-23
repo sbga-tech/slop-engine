@@ -21,6 +21,10 @@
 #define MMNOMIXER
 #include <mmsystem.h>
 
+#include "materialsystem/imaterialsystem.h"
+#include "shaderapi/ishaderapidx12.h"
+#include "../materialsystem/mod_impl/imatgpu_dx12.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
 
@@ -39,6 +43,7 @@ CMapView::CMapView(void)
 	m_pCamera = NULL;
 	m_dwTimeLastRender = 0;
 	m_nRenderedFrames = 0;
+	m_nSettleFrames = 0;
 	m_pToolManager = NULL;
 }
 
@@ -69,6 +74,38 @@ void CMapView::ActivateView(bool bActivate)
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: The renderer compiles pipelines and streams textures behind the frame that first needs them, which leaves
+//			that frame incomplete. The game draws again anyway; a view here draws once per change, so it has to know.
+//-----------------------------------------------------------------------------
+bool CMapView::RendererIsSettling()
+{
+	static IShaderAPIDX12 *s_pRenderer;
+	if ( !s_pRenderer )
+	{
+		CreateInterfaceFn factory = Sys_GetFactory( "shaderapidx12" );
+		s_pRenderer = factory ? static_cast<IShaderAPIDX12 *>( factory( SHADERAPIDX12_INTERFACE_VERSION, NULL ) ) : NULL;
+	}
+	if ( s_pRenderer )
+	{
+		// Queued draws have not requested their pipelines yet.
+		const MaterialLock_t lock = materials->Lock();
+		const bool bPending = s_pRenderer->HasPendingPipelines();
+		materials->Unlock( lock );
+		if ( bPending )
+			return true;
+	}
+
+	static IMaterialSystemDX12 *s_pMaterialSystem =
+		static_cast<IMaterialSystemDX12 *>( materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+	if ( !s_pMaterialSystem )
+		return false;
+	TextureStreamingStatsDX12 stats;
+	s_pMaterialSystem->GetTextureStreamingStats( stats );
+	return stats.readsInFlight > 0;
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: Recalculates framerate since the last call to this function and
 //			determines whether or not we are exceeding the framerate limit.
 // Output : Returns true if we are beyond the framerate limit, false if not.
@@ -91,6 +128,20 @@ bool CMapView::ShouldRender()
 			// never update view faster then 100Hz
 			return false;
 		}
+	}
+
+	// A drawn texture requests its finer mips in the next frame and shows them in a later one, so a change is always
+	// followed by a few redraws, and by more for as long as the renderer has work outstanding.
+	const int kSettleFrames = 4;
+	if ( m_bUpdateView )
+	{
+		m_nSettleFrames = kSettleFrames;
+	}
+	else if ( m_nSettleFrames > 0 )
+	{
+		if ( !RendererIsSettling() )
+			--m_nSettleFrames;
+		m_bUpdateView = true;
 	}
 
 	// update view if needed

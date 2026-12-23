@@ -6,17 +6,9 @@
 #include "tier1/utldict.h"
 #include "materialsystem/itexture.h"
 
-bool EditorLight_t::IsBeam() const { return LightOverrides::IsBeam( classname ); }
-
 namespace LightEditor
 {
-struct SourceLight
-{
-	EditorLight_t original;
-	Vector attenuation;
-	float scale, exponent, startFade, endFade, capDist;
-	bool volumetric, shadow, added;
-};
+using SourceLight = MapLight::Source;
 
 // Client thread. The three arrays share indices; added IDs start at the pristine BSP entity count.
 struct MapLights
@@ -83,84 +75,9 @@ bool BeamDisabled( const char *classname, int hammerId, const Vector &origin, co
 	return false;
 }
 
-static bool ReadColor( const char *text, EditorLight_t &light )
-{
-	float c[8] = {};
-	int n = sscanf( text, "%f %f %f %f %f %f %f %f", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7] );
-	if ( n != 1 && n != 3 && n != 4 && n != 8 ) return false;
-	const float *rgb = c + ( n == 8 ? 4 : 0 );
-	if ( rgb[0] < 0 || rgb[1] < 0 || rgb[2] < 0 || rgb[3] < 0 ) return false;
-	light.color.Init( rgb[0], n == 1 ? rgb[0] : rgb[1], n == 1 ? rgb[0] : rgb[2] );
-	light.brightness = n >= 4 ? rgb[3] : 255.0f;
-	return true;
-}
-
-static void ReadFalloff( KeyValues *kv, SourceLight &src )
-{
-	src.scale = 1;
-	src.exponent = kv->GetFloat( "_exponent" );
-	src.startFade = 0;
-	src.endFade = -1;
-	src.capDist = 1.0e22f;
-	src.attenuation.Init( 1, 0, 0 );
-	if ( src.original.IsDirectional() ) return;
-	const float d50 = kv->GetFloat( "_fifty_percent_distance" );
-	if ( d50 > 0 )
-	{
-		float d0 = kv->GetFloat( "_zero_percent_distance" );
-		if ( d0 < d50 ) d0 = 2 * d50;
-		LightDesc_t desc;
-		desc.SetupNewStyleAttenuation( d50, d0 );
-		src.attenuation.Init( desc.m_Attenuation0, desc.m_Attenuation1, desc.m_Attenuation2 );
-		if ( kv->GetInt( "_hardfalloff" ) )
-		{
-			src.startFade = 0.75f * d0 + 0.25f * d50;
-			src.endFade = d0;
-		}
-		else if ( desc.m_Attenuation2 != 0 )
-		{
-			const float peak = -0.5f * desc.m_Attenuation1 / desc.m_Attenuation2;
-			if ( peak > 0 )
-			{
-				src.capDist = src.startFade = peak;
-				src.endFade = 10 * peak;
-			}
-		}
-	}
-	else
-	{
-		src.original.radius = kv->GetFloat( "_distance" );
-		src.attenuation.Init( kv->GetFloat( "_constant_attn" ), kv->GetFloat( "_linear_attn" ),
-			kv->GetFloat( "_quadratic_attn" ) );
-		for ( int i = 0; i < 3; ++i )
-			if ( src.attenuation[i] < EQUAL_EPSILON ) src.attenuation[i] = 0;
-		if ( src.attenuation.IsZero() ) src.attenuation.x = 1;
-		src.scale = DotProduct( src.attenuation, Vector( 1, 100, 10000 ) );
-	}
-}
-
-static void ReadProperties( KeyValues *kv, EditorLight_t &light )
-{
-	if ( kv->FindKey( "origin" ) ) UTIL_StringToVector( light.origin.Base(), kv->GetString( "origin" ) );
-	if ( kv->FindKey( "angles" ) || kv->FindKey( "angle" ) || kv->FindKey( "pitch" ) )
-	{
-		QAngle angles;
-		UTIL_StringToVector( angles.Base(), kv->GetString( "angles", "0 0 0" ) );
-		const float pitch = kv->GetFloat( "pitch" ), yaw = kv->GetFloat( "angle" );
-		light.angles.Init( -( pitch ? pitch : angles.x ), yaw ? yaw : angles.y, angles.z );
-	}
-	if ( ReadColor( kv->GetString( "_lightHDR" ), light ) || ReadColor( kv->GetString( "_light" ), light ) )
-		light.brightness *= kv->GetFloat( "_lightscaleHDR", 1 );
-	if ( light.IsSpot() )
-	{
-		light.innerCone = kv->GetFloat( "_inner_cone", light.innerCone );
-		light.outerCone = kv->GetFloat( "_cone", light.outerCone );
-	}
-}
-
 static void ReadOverrideProperties( KeyValues *row, EditorLight_t &light )
 {
-	ReadProperties( row, light );
+	MapLight::ReadProperties( row, light );
 	light.enabled = !row->GetBool( "_disabled" );
 	light.radius = row->GetFloat( "_distance", light.radius );
 	light.volumetric = row->GetInt( "_volumetric", -1 );
@@ -187,37 +104,7 @@ static void Convert( const EditorLight_t &l, const SourceLight &src, DeferredLig
 		dst.omit = true;
 		return;
 	}
-	dst.id = l.id + 1;
-	dst.origin = l.origin;
-	dst.angles = l.angles;
-	for ( int c = 0; c < 3; ++c ) dst.color[c] = powf( l.color[c] / 255.0f, 2.2f );
-	dst.intensity = l.brightness * src.scale / 255.0f;
-	dst.directional = l.IsDirectional();
-	dst.spot = l.IsSpot() && l.outerCone < 180;
-	dst.innerCone = l.innerCone;
-	dst.outerCone = l.outerCone;
-	dst.volumetric = l.volumetric < 0 ? src.volumetric : l.volumetric != 0;
-	dst.shadow = l.shadow < 0 ? src.shadow : l.shadow != 0;
-	dst.attenuation = src.attenuation;
-	dst.exponent = src.exponent;
-	dst.startFade = src.startFade;
-	dst.endFade = src.endFade;
-	dst.capDist = src.capDist;
-	dst.radius = l.radius;
-	if ( !dst.directional && dst.radius < 1 )
-	{
-		dworldlight_t world = {};
-		world.intensity = dst.color * dst.intensity;
-		world.constant_attn = src.attenuation.x;
-		world.linear_attn = src.attenuation.y;
-		world.quadratic_attn = src.attenuation.z;
-		dst.radius = ShadowMapScene_EffectiveRadius( world, true );
-		if ( dst.endFade > 0 ) dst.radius = MIN( dst.radius, dst.endFade );
-	}
-	V_strncpy( dst.cookie, l.cookie, sizeof( dst.cookie ) );
-	dst.omit = !l.enabled;
-	dst.primarySun = false;
-	dst.runtimeRadius = 0;
+	MapLight::ToRuntime( l, src, dst );
 	if ( l.enabled && ShadowMapsDX12_Active() && !l.cookie[0] )
 	{
 		// Don't double a light already in the lightmaps. Changed baked-only sources get a live preview;
@@ -287,15 +174,9 @@ static bool Import( const char *data, KeyValues *overrides, MapLights &out, bool
 		const char *block = blocks[id];
 		if ( !MapEntity_ExtractValue( block, "classname", value ) || !LightOverrides::IsLight( value ) ) continue;
 		if ( row && V_strcmp( row->GetString( "classname" ), value ) ) return false;
-		SourceLight src = {};
+		SourceLight src;
+		MapLight::Init( src, id, value );
 		EditorLight_t &base = src.original;
-		base.id = id;
-		base.enabled = true;
-		V_strncpy( base.classname, value, sizeof( base.classname ) );
-		base.origin.Init();
-		base.angles.Init();
-		base.color.Init();
-		base.volumetric = base.shadow = -1;
 		KeyValues::AutoDelete kv( "light" );
 		while ( ( block = MapEntity_ParseToken( block, key ) ) && V_strcmp( key, "}" ) )
 		{
@@ -321,22 +202,8 @@ static bool Import( const char *data, KeyValues *overrides, MapLights &out, bool
 			AppendLight( out, src, beam );
 			continue;
 		}
-		ReadProperties( kv, base );
-		if ( base.IsSpot() )
-		{
-			if ( !base.innerCone ) base.innerCone = 10;
-			base.outerCone = MAX( base.innerCone, base.outerCone );
-			if ( base.innerCone != 180 || base.outerCone != 180 )
-			{
-				base.innerCone = MIN( base.innerCone, 90.0f );
-				base.outerCone = MIN( base.outerCone, 90.0f );
-			}
-		}
 		const int target = targets.Find( kv->GetString( "target" ) );
-		if ( target != targets.InvalidIndex() ) VectorAngles( targets[target] - base.origin, base.angles );
-		src.volumetric = kv->GetBool( "_volumetric" );
-		src.shadow = kv->GetInt( "_shadowmap", base.IsSpot() || base.IsDirectional() ? 1 : 0 ) == 1;
-		ReadFalloff( kv, src );
+		MapLight::ReadEntity( kv, target == targets.InvalidIndex() ? NULL : &targets[target], src );
 		EditorLight_t light = base;
 		if ( row )
 		{

@@ -1014,13 +1014,20 @@ int CMaterial::GetEnumerationID() const
 int CMaterial::GetMappingWidth()
 {
 	CMaterialRegistry::Precache( *this );
-	return m_State->page ? m_State->width : CMaterialRegistry::Get( *BackingMaterial( this ) ).width;
+	if ( m_State->page )
+		return m_State->width;
+	// A render target can get its storage, or a new size, after the material showing it was precached.
+	const auto &state = CMaterialRegistry::Get( *BackingMaterial( this ) );
+	return state.representative && state.representative->IsRenderTarget() ? state.representative->GetMappingWidth() : state.width;
 }
 
 int CMaterial::GetMappingHeight()
 {
 	CMaterialRegistry::Precache( *this );
-	return m_State->page ? m_State->height : CMaterialRegistry::Get( *BackingMaterial( this ) ).height;
+	if ( m_State->page )
+		return m_State->height;
+	const auto &state = CMaterialRegistry::Get( *BackingMaterial( this ) );
+	return state.representative && state.representative->IsRenderTarget() ? state.representative->GetMappingHeight() : state.height;
 }
 
 int CMaterial::GetNumAnimationFrames()

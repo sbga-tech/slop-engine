@@ -10,11 +10,11 @@
 #pragma once
 
 
+#include "occlusion.h"
 #include "Render.h"
 #include "mathlib/Vector4D.h"
 #include "utlpriorityqueue.h"
 #include "mapclass.h"
-#include "lpreview_thread.h"
 
 //
 // Size of the buffer used for picking. See glSelectBuffer for documention on
@@ -89,20 +89,12 @@ typedef struct
 	bool bReverseSelection;	// Driver issue fix - whether to return the largest (rather than smallest) Z value when picking
 } RenderStateInfo_t;
 
-class CLightPreview_Light
-{
-public:
-	LightDesc_t m_Light;
-	float m_flDistanceToEye;
-};
-
 static inline bool RenderingModeIsTextured(EditorRenderMode_t mode)
 {
 	return (
 		(mode==RENDER_MODE_TEXTURED) || 
 		(mode==RENDER_MODE_TEXTURED_SHADED) || 
-		(mode==RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) || 
-		(mode==RENDER_MODE_LIGHT_PREVIEW2) );
+		(mode==RENDER_MODE_LIGHT_PREVIEW) );
 }
 
 //
@@ -157,6 +149,13 @@ typedef struct
 } MatWinData_t;
 
 
+struct Render3DCaptureOptions
+{
+	bool hideToolFaces;
+	bool hideHelpers;
+	bool hideEntities;
+};
+
 class CRender3D : public CRender
 {
 public:
@@ -176,9 +175,6 @@ public:
 	bool IsEnabled(RenderState_t eRenderState);
 	bool IsPicking(void);
 
-	virtual bool IsInLightingPreview();
-	virtual void SetInLightingPreview( bool bLightingPreview );
-	
 	// Operations.
 	
 	float LightPlane(Vector& Normal);
@@ -198,6 +194,8 @@ public:
 	void EndRenderHitTarget(void);
 
 	void Render( bool bRenderingOverEngine );
+	void RenderForCapture( const Render3DCaptureOptions &options );
+	bool HideToolFaces() const { return m_pCaptureOptions && m_pCaptureOptions->hideToolFaces; }
 	void RenderEnable(RenderState_t eRenderState, bool bEnable);
 
 	void RenderCrossHair();
@@ -221,21 +219,8 @@ public:
 	// indicates we need to render an overlay pass...
 	bool NeedsOverlay() const;
 
-	CUtlIntrusiveList<CLightingPreviewLightDescription> BuildLightList( void ) const;
-
-	void SendLightList();									// send lighting list to lighting preview thread
-	
-	void SendShadowTriangles();
 	void AddTranslucentDeferredRendering( CMapPoint *pMapPoint );
 	
-	void AccumulateLights( CUtlPriorityQueue<CLightPreview_Light> &light_queue,
-						   CMatRenderContextPtr &pRenderContext,
-						   int nTargetWidth, int nTargetHeight,
-						   ITexture *dest_rt );
-
-	void SendGBuffersToLightingThread( void );
-	void SendGBuffersToLightingThread( int nTargetWidth, int nTargetHeight );
-
 	// Utility.
 	float ComputePixelWidthOfSphere( const Vector &vecOrigin, float flRadius );
 	float ComputePixelDiameterOfSphere( const Vector &vecOrigin, float flRadius );
@@ -244,11 +229,15 @@ public:
 protected:
 
 	inline void DispatchRender3D(CMapClass *pMapClass);
+	bool ShowObjectInCapture( CMapClass *pObject ) const;
+	const Render3DCaptureOptions *m_pCaptureOptions = nullptr;
 
 	// Rendering functions.
 	void RenderMapClass(CMapClass *pMapClass);
 	void RenderInstanceMapClass_r(CMapClass *pMapClass);
 	void RenderNode(CCullTreeNode *pNode, bool bForce);
+	void GatherOccluders(CMapClass *pObject);
+	bool IsOccluded(const Vector &vecMins, const Vector &vecMaxs) const { return m_bOcclusion && m_Occlusion.IsOccluded(vecMins, vecMaxs); }
 	void RenderOverlayElements(void);
 	void RenderTool(void);
 	void RenderTree( CMapWorld *pWorld );
@@ -272,21 +261,16 @@ protected:
 	DWORD m_dwTimeLastFrame;			// The time when the previous frame was rendered.
 	float m_fTimeElapsed;				// Milliseconds elapsed since the last frame was rendered.
 
-	// context for the last bitmap we sent to lighting preview for ray tracing. we do not send if
-	// nothing happens, even if we end up re-rendering
-	Vector m_LastLPreviewCameraPos;
-	float m_fLastLPreviewAngles[3];						// y,p,r
-	float m_fLastLPreviewZoom;
-	int m_nLastLPreviewWidth;
-	int m_nLastLPreviewHeight;
-
 	Vector4D m_FrustumPlanes[6];		// Plane normals and constants for the current view frustum.
 	
 	MatWinData_t m_WinData;				// Defines our render window parameters.
 	PickInfo_t m_Pick;					// Contains information used when rendering in pick mode.
+	CUtlVector<CMapAtom *> m_PickTargets;	// Targets of the current pick; selection names index it.
 	RenderStateInfo_t m_RenderState;	// Render state set via RenderEnable.
 
 	bool m_bDroppedCamera;				// Whether we have dropped the camera for debugging.
+	COcclusionCuller m_Occlusion;
+	bool m_bOcclusion = false;			// Whether m_Occlusion holds the view being rendered.
 	bool m_DeferRendering;				// Used when we want to sort lovely opaque objects
 	bool m_TranslucentSortRendering;	// Used when we want to sort translucent objects
 	CCamera *m_pDropCamera;				// Dropped camera to use for debugging.
@@ -294,8 +278,6 @@ protected:
 	CUtlPriorityQueue<TranslucentObjects_t> m_TranslucentRenderObjects;				// List of objects to render after all the other objects.
 
 	IMaterial* m_pVertexColor[2];		// for selecting actual textures
-
-	bool m_bLightingPreview;
 
 	// for debugging... render the view frustum
 #ifdef _DEBUG

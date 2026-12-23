@@ -568,6 +568,7 @@ private:
 	std::deque<std::shared_ptr<PipelineRequest>> m_AsyncQueue;
 	std::vector<std::thread> m_AsyncWorkers;
 	bool m_bAsyncStop = false;
+	std::atomic<int> m_nAsyncPending{ 0 }; // Requests queued or being created by the workers.
 
 	struct FallbackEntry
 	{
@@ -580,6 +581,7 @@ private:
 	std::vector<unsigned char> m_FallbackPixelShader;
 
 public:
+	bool HasPendingPipelines() const { return m_nAsyncPending.load( std::memory_order_relaxed ) != 0; }
 	// pso_fallback_ps51 from the shader pack; without it, draws whose pipeline is still compiling are dropped.
 	void SetFallbackPixelShader( const D3D12_SHADER_BYTECODE &ps )
 	{
@@ -632,6 +634,9 @@ private:
 	static constexpr size_t kConstantBufferMaxBytes = 65536;
 	static constexpr uint64_t kUploadIdleFrames = 120;
 	static constexpr int kUploadMinPages = 4;
+	// Draw pages stay allocated for the next frames, but not every page a single expensive frame needed.
+	static constexpr int kDrawUploadRetainedPages = 64;
+	static constexpr uint64_t kDrawUploadExcessIdleFrames = 8;
 	// 0-3 SRV/sampler tables, 4-7 VS b0-b3, 8-13 PS b0-b5, 14-17 GS b0-b3 root CBVs (space 0); 18/19 VS/PS space-1 CBV tables; 20 PS space-5 PBR projected-light table;
 	// 21 PS space-6 screen-space table, 22/23/24 PS space-6 b0/b1/b2 root CBVs; 25 VS space-7 instance-row root SRV.
 	static constexpr UINT kRootVertexConstants = 4, kRootPixelConstants = 8, kRootGeometryConstants = 14, kRootNativeVertex = 18, kRootNativePixel = 19, kRootPbrSpots = 20;

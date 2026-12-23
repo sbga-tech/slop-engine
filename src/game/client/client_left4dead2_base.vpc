@@ -111,11 +111,21 @@ $Project
 			$File	"postprocess_dx12.cpp"
 			$File	"framegen_dx12.cpp"
 			$File	"shadowmaps_dx12.cpp"
-			$File	"shadowmaps_csm_dx12.cpp"
 			$File	"gpu_optimized_settings.cpp"
-			$File	"light_cull_dx12.cpp"
 			$File	"deferred\deferred_lights.cpp"
-			$File	"$SRCDIR\game\shared\shadowmap_scene.cpp"
+			$File	"$SRCDIR\game\shared\light_cull_dx12.cpp"		\
+					"$SRCDIR\game\shared\map_light.cpp"			\
+					"$SRCDIR\game\shared\shadowmap_scene.cpp"	\
+					"$SRCDIR\game\shared\shadowmaps_csm_dx12.cpp"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					}
+				}
+			}
 			$File	"$SRCDIR\game\shared\basecombatcharacter_shared.cpp"
 			$File	"$SRCDIR\game\shared\basecombatweapon_shared.cpp"
 			$File	"$SRCDIR\game\shared\baseentity_shared.cpp"
@@ -614,10 +624,11 @@ $Project
 		$File	"postprocess_dx12.h"
 		$File	"framegen_dx12.h"
 		$File	"shadowmaps_dx12.h"
-		$File	"shadowmaps_csm_dx12.h"
+		$File	"$SRCDIR\game\shared\shadowmaps_csm_dx12.h"
 		$File	"gpu_optimized_settings_model.h"
 		$File	"$SRCDIR\public\game\client\igameclientgraphicsdx12.h"
-		$File	"light_cull_dx12.h"
+		$File	"$SRCDIR\game\shared\light_cull_dx12.h"
+		$File	"$SRCDIR\game\shared\map_light.h"
 		$File	"shadowmaps_dx12_selection.h"
 		$File	"deferred\deferred_lights.h"
 		$File	"$SRCDIR\game\shared\shadowmap_scene.h"

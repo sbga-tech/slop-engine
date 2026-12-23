@@ -89,6 +89,7 @@ public:
 
 	// Methods of IAppSystem
 	virtual bool Connect( CreateInterfaceFn factory );
+	virtual const AppSystemInfo_t *GetDependencies();
 	virtual void Disconnect();
 	virtual void *QueryInterface( const char *pInterfaceName );
 	virtual InitReturnVal_t Init();
@@ -126,6 +127,7 @@ public:
 	virtual CDocument *OpenDocumentOrInstanceFile(LPCTSTR lpszFileName);	// Called by instances or other Hammer code
 	virtual BOOL OnIdle(LONG lCount);
 	virtual int Run(void);
+	virtual int DoMessageBox(LPCTSTR lpszPrompt, UINT nType, UINT nIDPrompt);
 	//}}AFX_VIRTUAL
 
 	void GetDirectory(DirIndex_t dir, char *p);
@@ -202,7 +204,6 @@ protected:
 	// Check for 16-bit color or higher.
 	bool Check16BitColor();
 
-	void UpdateLighting(CMapDoc *pDoc);
 
 	bool m_bClosing;					// The user has initiated app shutdown.
 	bool m_bActiveApp;
@@ -240,10 +241,8 @@ void SignalGlobalUpdate(void);								// flag ALL events, such as on map load
 
 #define EVTYPE_FACE_CHANGED 0
 #define EVTYPE_LIGHTING_CHANGED 1
-#define EVTYPE_BITMAP_RECEIVED_FROM_LPREVIEW 2
 
 extern bool g_bHDR;											// should we act like we're in hdr mode?
-extern int g_nBitmapGenerationCounter;
 
 
 #endif // HAMMER_H

@@ -115,7 +115,7 @@ void CTextureConverter::ConvertSolids( CMapWorld * pWorld )
 // Input  : 
 // Output : Always return true to continue enumerating.
 //-----------------------------------------------------------------------------
-bool CTextureConverter::CountMapSolids( CMapSolid *, DWORD )
+BOOL CTextureConverter::CountMapSolids( CMapSolid *, uintp )
 {
 	m_nSolidCount++;
 
@@ -128,7 +128,7 @@ bool CTextureConverter::CountMapSolids( CMapSolid *, DWORD )
 // Input  : pSolid - map solid to be checked.
 // Output : Always return true to continue enumerating.
 //-----------------------------------------------------------------------------
-bool CTextureConverter::CheckSolidTextures( CMapSolid * pSolid, DWORD )
+BOOL CTextureConverter::CheckSolidTextures( CMapSolid * pSolid, uintp )
 {
 	int nFaceCount;
 
@@ -273,7 +273,7 @@ void CTextureConverter::ConvertDecals( CMapWorld * pWorld )
 // Input  : 
 // Output : Always return true to continue enumerating.
 //-----------------------------------------------------------------------------
-bool CTextureConverter::CountMapDecals( CMapEntity * pEnt, DWORD )
+BOOL CTextureConverter::CountMapDecals( CMapEntity * pEnt, uintp )
 {
 	if ( !strcmp( pEnt->GetClassName(), "infodecal" ) )
 		m_nDecalCount++;
@@ -288,7 +288,7 @@ bool CTextureConverter::CountMapDecals( CMapEntity * pEnt, DWORD )
 // Input  : pEnt - map decal to be checked.
 // Output : Always return true to continue enumerating.
 //-----------------------------------------------------------------------------
-bool CTextureConverter::CheckDecalTextures( CMapEntity * pEnt, DWORD )
+BOOL CTextureConverter::CheckDecalTextures( CMapEntity * pEnt, uintp )
 {
 	if ( strcmp( pEnt->GetClassName(), "infodecal" ) )
 		return true;	// not a decal, return true to continue enumerating

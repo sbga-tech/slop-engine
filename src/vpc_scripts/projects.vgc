@@ -508,6 +508,11 @@ $Project "hammer_launcher"
 	"hammer_launcher/hammer_launcher.vpc" [$WINDOWS]
 }
 
+$Project "hammer_mcp"
+{
+	"utils/hammer_mcp/hammer_mcp.vpc" [$WINDOWS]
+}
+
 $Project "hammer_run_map_launcher"
 {
 	"utils/hammer_run_map_launcher/hammer_run_map_launcher.vpc" [$WINDOWS]

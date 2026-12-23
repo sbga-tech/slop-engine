@@ -1,0 +1,90 @@
+//
+// Left 4 Slop 2 entity keys for Hammer.
+//
+// Load this FGD AFTER left4dead2.fgd in the Hammer game configuration: it uses the retail base classes and replaces the
+// retail light entities (a later definition of a class overrides the earlier one).
+//
+// _shadowmap and _volumetric are read by vrad_restir, the game and Hammer's lit 3D view; see docs/vrad_restir.md.
+//
+
+@include "pbr_cubemaps.fgd"
+
+@BaseClass = RuntimeSun
+[
+	_shadowmap(choices) : "Runtime Sun" : 1 : "Whether this light may be the map's one runtime sun, with moving shadows. The brightest candidate on the map wins; the others are baked." =
+	[
+		0 : "No, always bake"
+		1 : "Yes"
+	]
+	_volumetric(choices) : "Volumetric" : 0 : "Light shafts in the air. Only the runtime sun can have them." =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@PointClass light() iconsprite("editor/light.vmt") base(Targetname, Light) sphere(_fifty_percent_distance) sphere(_zero_percent_distance) = light :
+	"An invisible omnidirectional lightsource."
+[
+	target(target_destination) : "Entity To Point At" : : "The name of an entity in the map that the spotlight will point at. This will override the spotlight's angles."
+	spawnflags(Flags) = [ 1 : "Initially dark" : 0 ]
+	_distance(float) : "Maximum Distance" : 0 : "This is the distance that light is allowed to cast, in inches."
+	_shadowmap(choices) : "Runtime Light" : 0 : "Baked lights cost nothing at runtime. A light with an Appearance other than Normal is always computed at runtime, without shadows unless you pick them here." =
+	[
+		0 : "Baked"
+		1 : "Runtime, with shadows"
+		2 : "Runtime, no shadows"
+	]
+	_volumetric(choices) : "Volumetric" : 0 : "Light shafts in the air. Needs a runtime light." =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@PointClass base(Targetname, Angles, Light) lightprop("models/editor/spot.mdl") lightcone() sphere(_fifty_percent_distance) sphere(_zero_percent_distance) = light_spot :
+	"An invisible and directional spotlight."
+[
+	target(target_destination) : "Entity to point at" : : "The name of an entity in the map that the spotlight will point at. This will override the spotlight's angles."
+	_inner_cone(integer) : "Inner (bright) angle" : 30
+	_cone(integer) : "Outer (fading) angle" : 45
+	_exponent(integer) : "Focus" : 1
+	_distance(float) : "Maximum distance" : 0 : "This is the distance that light is allowed to cast, in inches."
+	pitch(angle_negative_pitch) : "Pitch" : -90
+	spawnflags(Flags) = [ 1 : "Initially dark" : 0 ]
+	_shadowmap(choices) : "Runtime Light" : 1 : "Baked lights cost nothing at runtime. A light with an Appearance other than Normal is always computed at runtime, without shadows unless you pick them here." =
+	[
+		0 : "Baked"
+		1 : "Runtime, with shadows"
+		2 : "Runtime, no shadows"
+	]
+	_volumetric(choices) : "Volumetric" : : "Light shafts in the air. Needs a runtime light. Automatic replaces a point_spotlight or beam_spotlight placed at this light." =
+	[
+		"" : "Automatic"
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@PointClass base(Angles, RuntimeSun) iconsprite("editor/light_env.vmt") = light_environment :
+	"Sets the color and angle of the light from the sun and sky."
+[
+	pitch(integer) : "Pitch" : 0 : "The downward pitch of the light from the sun. 0 is horizontal, -90 is straight down."
+	_light(color255) : "Brightness" : "255 255 255 200"
+	_ambient(color255) : "Ambient" : "255 255 255 20"
+	_lightHDR(color255) : "BrightnessHDR" : "-1 -1 -1 1"
+	_lightscaleHDR(float) : "BrightnessScaleHDR" : "0.7" : "Amount to scale the light by when compiling for HDR."
+	_ambientHDR(color255) : "AmbientHDR" : "-1 -1 -1 1"
+	_AmbientScaleHDR(float) : "AmbientScaleHDR" : "0.7" : "Amount to scale the ambient light by when compiling for hdr."
+	SunSpreadAngle(float) : "SunSpreadAngle" : 0 : "The angular extent of the sun for casting soft shadows. Higher numbers are more diffuse. 5 is a good starting value."
+]
+
+@PointClass base(Angles, RuntimeSun) iconsprite("editor/light_env.vmt") = light_directional :
+	"A directional light with no falloff. Similar to sunlight in light_environment."
+[
+	pitch(integer) : "Pitch" : 0 : "The downward pitch of the light from the sun. 0 is horizontal, -90 is straight down."
+	_light(color255) : "Brightness" : "255 255 255 200"
+	_lightHDR(color255) : "BrightnessHDR" : "-1 -1 -1 1"
+	_lightscaleHDR(float) : "BrightnessScaleHDR" : "0.7" : "Amount to scale the light by when compiling for HDR."
+	SunSpreadAngle(float) : "SpreadAngle" : 0 : "The angular extent of the light for casting soft shadows. Higher numbers are more diffuse. 5 is a good starting value."
+]

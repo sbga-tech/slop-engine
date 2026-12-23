@@ -7096,8 +7096,10 @@ MorphFormat_t CShaderAPIDX12::ComputeMorphFormat( int count, StateSnapshot_t *id
 
 void CShaderAPIDX12::HandleDeviceLost()
 {
-	if ( m_pDevice && m_pDevice->NativeDevice() )
-		Warning( "ShaderAPIDX12: device removal reason 0x%08x\n", static_cast<unsigned>( m_pDevice->NativeDevice()->GetDeviceRemovedReason() ) );
+	// Hosts poll this while idle (Hammer), so a healthy device is not worth a message.
+	const HRESULT reason = m_pDevice && m_pDevice->NativeDevice() ? m_pDevice->NativeDevice()->GetDeviceRemovedReason() : S_OK;
+	if ( FAILED( reason ) )
+		Warning( "ShaderAPIDX12: device removal reason 0x%08x\n", static_cast<unsigned>( reason ) );
 }
 
 void CShaderAPIDX12::EnableLinearColorSpaceFrameBuffer( bool bEnable )
@@ -7681,6 +7683,14 @@ void CShaderAPIDX12::RegisterStaticPropLightingOrigin( uint64 renderableToken, c
 {
 	if ( m_pDevice )
 		m_pDevice->Lighting().RegisterStaticPropLightingOrigin( renderableToken, modelToWorld, lightingOrigin, meshTokens, meshCount );
+}
+
+bool CShaderAPIDX12::HasPendingPipelines()
+{
+	// A pipeline is requested when the replay thread reaches its draw, so hand over what is recorded and wait for it.
+	FlushHardware();
+	m_pDevice->FlushSubmissions();
+	return m_Pipeline.HasPendingPipelines();
 }
 
 bool CShaderAPIDX12::GetLastGpuFrameMs( float &flGpuMs, unsigned int &nFrameSeq )

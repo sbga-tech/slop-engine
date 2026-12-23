@@ -290,6 +290,15 @@ $Project
 			$File	"shadowmap_transmit.cpp"
 			$File	"shadowmap_transmit.h"
 			$File	"$SRCDIR\game\shared\shadowmap_scene.cpp"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					}
+				}
+			}
 			$File	"$SRCDIR\game\shared\shadowmap_scene.h"
 			$File	"$SRCDIR\game\shared\gamemovement.cpp"
 			$File	"$SRCDIR\game\shared\gamemovement.h"

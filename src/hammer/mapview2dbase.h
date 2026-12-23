@@ -36,6 +36,8 @@ public:
 
 	void CenterView(Vector *pt3 = NULL);
 	void UpdateClientView();
+	float GetMinZoom() const { return m_flMinZoom; }
+	bool RenderForCapture( int width, int height );
 	void ToolScrollToPoint(const Vector2D &ptClient);
 	void UpdateStatusBar();
 	int  ObjectsAt( const Vector2D &vPoint, HitInfo_t *pObjects, int nMaxObjects, unsigned int nFlags = 0 );
@@ -103,6 +105,7 @@ protected:
 
 	void DrawGridLogical( CRender2D *pRender );
 	void DrawGrid( CRender2D *pRender, int xAxis, int yAxis, float depth, bool bNoSmallGrid = false );
+	void UpdateClientView( int width, int height, bool bUpdateWindow );
 	CRender2D *GetRender();
 	CTitleWnd *GetTitleWnd();
 	bool HasTitleWnd() const;
@@ -172,7 +175,7 @@ protected:
 	afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
 	afx_msg void OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
 	afx_msg void OnRButtonDown(UINT nFlags, CPoint point);
-	afx_msg void OnTimer(UINT nIDEvent);
+	afx_msg void OnTimer(UINT_PTR nIDEvent);
 	afx_msg void OnSize(UINT nType, int cx, int cy);
 	afx_msg void OnEditProperties();
 	afx_msg void OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags);

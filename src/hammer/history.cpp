@@ -335,14 +335,23 @@ void CHistory::SetHistory(class CHistory *pHistory)
 //-----------------------------------------------------------------------------
 void CHistory::OnRemoveVisGroup(CVisGroup *pVisGroup)
 {
-	if (CurTrack)
+	// Objects held by any undo or redo step may belong to the group, not only those of the latest one.
+	CHistory *pHistories[] = { this, Opposite };
+	for (int i = 0; i < ARRAYSIZE(pHistories); i++)
 	{
-		CurTrack->OnRemoveVisGroup(pVisGroup);
-	}
+		if (pHistories[i] == NULL)
+			continue;
 
-	if (Opposite && Opposite->CurTrack)
-	{
-		Opposite->CurTrack->OnRemoveVisGroup(pVisGroup);
+		FOR_EACH_OBJ( pHistories[i]->Tracks, pos )
+		{
+			pHistories[i]->Tracks.Element(pos)->OnRemoveVisGroup(pVisGroup);
+		}
+
+		// The track that is being undone has already left the list.
+		if (pHistories[i]->CurTrack)
+		{
+			pHistories[i]->CurTrack->OnRemoveVisGroup(pVisGroup);
+		}
 	}
 }
 
@@ -518,6 +527,9 @@ void CTrackEntry::Undo(CHistory *Opposite)
 			//
 			m_Copy.pCurrent->CopyFrom(m_Copy.pKeptObject, true);
 
+			// The copy has lost the auto visgroups that were deleted while it was kept.
+			Opposite->GetDocument()->AddToAutoVisGroup(m_Copy.pCurrent);
+
 			//
 			// Delete the copy of the kept object.
 			//
@@ -592,6 +604,18 @@ void CTrackEntry::DispatchUndoNotify(void)
 }
 
 
+static void RemoveVisGroupRecurse(CMapClass *pObject, CVisGroup *pVisGroup)
+{
+	pObject->RemoveVisGroup(pVisGroup);
+
+	const CMapObjectList *pChildren = pObject->GetChildren();
+	FOR_EACH_OBJ( *pChildren, pos )
+	{
+		RemoveVisGroupRecurse( (CUtlReference< CMapClass >)pChildren->Element(pos), pVisGroup );
+	}
+}
+
+
 //-----------------------------------------------------------------------------
 // Purpose: The given visgroup is being deleted. Remove pointers to it from
 //			the object in this track entry.
@@ -603,7 +627,11 @@ void CTrackEntry::OnRemoveVisGroup(CVisGroup *pVisGroup)
 	{
 		case ttCopy:
 		{
-			m_Copy.pKeptObject->RemoveVisGroup(pVisGroup);
+			// Undoing the entry consumed the copy.
+			if (m_Copy.pKeptObject != NULL)
+			{
+				RemoveVisGroupRecurse(m_Copy.pKeptObject, pVisGroup);
+			}
 			break;
 		}
 		
@@ -614,7 +642,7 @@ void CTrackEntry::OnRemoveVisGroup(CVisGroup *pVisGroup)
 
 		case ttDelete:
 		{
-			m_Delete.pDeleted->RemoveVisGroup(pVisGroup);
+			RemoveVisGroupRecurse(m_Delete.pDeleted, pVisGroup);
 			break;
 		}
 	}

@@ -1015,7 +1015,6 @@ static CClassNameFlagsMatcher s_ClassFlagsTable[]={
 	{ "light_environment", ENTITY_FLAG_IS_LIGHT },
 	{ "light", ENTITY_FLAG_IS_LIGHT },
 	{ "light_spot", ENTITY_FLAG_IS_LIGHT },
-	{ "prop_static", ENTITY_FLAG_SHOW_IN_LPREVIEW2 },
 	{ "func_instance", ENTITY_FLAG_IS_INSTANCE },
 };
 
@@ -2018,7 +2017,7 @@ void CMapEntity::Render2D(CRender2D *pRender)
 
 			CMapObjectList FoundEntities;
 			FoundEntities.RemoveAll();
-			pWorld->EnumChildren((ENUMMAPCHILDRENPROC)FindKeyValue, (DWORD)&kv, MAPCLASS_TYPE(CMapEntity));
+			pWorld->EnumChildren((ENUMMAPCHILDRENPROC)FindKeyValue, (uintp)&kv, MAPCLASS_TYPE(CMapEntity));
 
 			Vector vCenter1,vCenter2;
 			GetBoundsCenter( vCenter1 );

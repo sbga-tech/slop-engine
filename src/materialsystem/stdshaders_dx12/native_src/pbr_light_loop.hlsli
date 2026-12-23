@@ -223,6 +223,8 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 					{
 						float3 diffuse, ggx;
 						PBR_LightLobes( s, L, diffuse, ggx );
+						if ( PBR_LightDiffuseOnly( light ) )
+							ggx = 0.0;
 						[branch] if ( PBR_Max3( diffuse ) > 0.0 || PBR_Max3( ggx ) > 0.0 )
 						{
 							const float distance = distanceSquared > 0.0 ? sqrt( distanceSquared ) : PBR_SUN_DISTANCE;

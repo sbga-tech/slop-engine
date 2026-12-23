@@ -30,6 +30,8 @@
 #include "ToolInterface.h"
 #include "MapPlayerHullHandle.h"
 #include "vgui_controls/EditablePanel.h"
+#include "vgui/IPanel.h"
+#include "VGuiMatSurface/IMatSystemSurface.h"
 #include "camera.h"
 #include "material.h"
 
@@ -666,14 +668,17 @@ void CMapView2DBase::UpdateClientView(void)
 	if (!::IsWindow(m_hWnd))
 		return;
 
-	m_fZoom = m_pCamera->GetZoom();
-	m_pCamera->GetViewPoint( m_vViewOrigin );
-
 	CRect rectClient;
 	GetClientRect( &rectClient );
+	UpdateClientView( rectClient.Width(), rectClient.Height(), true );
+}
 
-	m_ClientWidth = rectClient.Width();
-	m_ClientHeight = rectClient.Height();
+void CMapView2DBase::UpdateClientView( int width, int height, bool bUpdateWindow )
+{
+	m_fZoom = m_pCamera->GetZoom();
+	m_pCamera->GetViewPoint( m_vViewOrigin );
+	m_ClientWidth = width;
+	m_ClientHeight = height;
 
 	float viewWidth = (float)m_ClientWidth / m_fZoom;
  	float viewHeight = (float)m_ClientHeight / m_fZoom;
@@ -684,7 +689,7 @@ void CMapView2DBase::UpdateClientView(void)
 	float flMaxExtents = fabs(g_MIN_MAP_COORD) + fabs(g_MAX_MAP_COORD);
 	m_flMinZoom = min(m_ClientWidth / flMaxExtents, m_ClientHeight / flMaxExtents);
 
-	if ( Options.view2d.bScrollbars )
+	if ( bUpdateWindow && Options.view2d.bScrollbars )
 	{
 		SCROLLINFO si;
 		si.cbSize = sizeof(si);
@@ -710,7 +715,7 @@ void CMapView2DBase::UpdateClientView(void)
 
 		SetScrollInfo(SB_VERT, &si);
 	}
-	else
+	else if ( bUpdateWindow )
 	{
 		ShowScrollBar(SB_HORZ, FALSE);
 		ShowScrollBar(SB_VERT, FALSE);
@@ -765,7 +770,8 @@ void CMapView2DBase::UpdateClientView(void)
 	OnRenderListDirty();
 	m_bUpdateView = true;
 
-	UpdateStatusBar();
+	if ( bUpdateWindow )
+		UpdateStatusBar();
 }
 
 
@@ -1712,7 +1718,7 @@ void CMapView2DBase::OnRButtonDown(UINT nFlags, CPoint point)
 // Purpose: 
 // Input  : nIDEvent - 
 //-----------------------------------------------------------------------------
-void CMapView2DBase::OnTimer(UINT nIDEvent) 
+void CMapView2DBase::OnTimer(UINT_PTR nIDEvent) 
 {
 	if ( nIDEvent == TIMER_SCROLLVIEW )
 	{
@@ -2008,6 +2014,38 @@ bool CMapView2DBase::CanBoxFitInView(const Vector &minsWorld, const Vector &maxs
 
 	return ((m_ClientWidth > maxsClient.x - minsClient.x) &&
 			(m_ClientHeight > maxsClient.y - minsClient.y));
+}
+
+bool CMapView2DBase::RenderForCapture( int width, int height )
+{
+	if ( !m_pMainPanel || m_bIsDrawing || !GetMapDoc()->GetMapWorld() )
+		return false;
+
+	struct RestoreView
+	{
+		CMapView2DBase &view;
+		int width, height;
+		~RestoreView()
+		{
+			view.m_bIsDrawing = false;
+			view.UpdateClientView( width, height, false );
+		}
+	} restore{ *this, m_ClientWidth, m_ClientHeight };
+	UpdateClientView( width, height, false );
+	m_bIsDrawing = true;
+
+	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
+	pRenderContext->ClearColor4ub( m_ClearColor.r(), m_ClearColor.g(), m_ClearColor.b(), m_ClearColor.a() );
+	pRenderContext->ClearBuffers( true, m_bClearZBuffer, true );
+
+	// Use the editor's normal panel painter, without clipping to the embedded desktop panel.
+	CMapView2DBasePanel panel( this, "map_capture" );
+	panel.SetPaintBackgroundEnabled( false );
+	panel.SetBounds( 0, 0, width, height );
+	panel.SetVisible( true );
+	vgui::ipanel()->Solve( panel.GetVPanel() );
+	g_pMatSystemSurface->PaintTraverseEx( panel.GetVPanel() );
+	return true;
 }
 
 void CMapView2DBase::RenderView()

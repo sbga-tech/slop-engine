@@ -249,7 +249,7 @@ void TestSelectionDX12( const CVertexBufferDX12 &vertices, const CIndexBufferDX1
 			const Vector4D &b = polygon[( i + 1 ) % nCount];
 			flArea += a[0] * b[1] - a[1] * b[0];
 		}
-		if ( flArea == 0.f || ( bCull && ( bFrontCounterClockwise ? flArea >= 0.f : flArea <= 0.f ) ) )
+		if ( flArea == 0.f || ( bCull && ( bFrontCounterClockwise ? flArea <= 0.f : flArea >= 0.f ) ) )
 			continue;
 		selection.Record( flMinimum, flMaximum );
 	}

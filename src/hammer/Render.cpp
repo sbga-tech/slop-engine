@@ -78,6 +78,7 @@ CRender::CRender(void)
 	m_bIsClientSpace = false;
 	m_bIsLocalTransform = false;
 	m_bIsRenderingIntoVGUI = false;
+	m_bBatching = false;
 
 	VMatrix	IdentityMatrix;
 
@@ -522,7 +523,7 @@ void CRender::UpdateStudioRenderConfig( bool bFlat, bool bWireframe )
 	config.bTeeth = false;
 	config.bEyes = true;
 	config.bFlex = true;
-	config.bSoftwareLighting = true;
+	config.bSoftwareLighting = false;
 	config.bWireframe = bWireframe;
 	config.bDrawNormals = false;
 	config.bShowEnvCubemapOnly = false;
@@ -648,6 +649,12 @@ void CRender::EndRenderFrame()
 
 void CRender::DrawLine( const Vector &vStart, const Vector &vEnd )
 {
+	if ( IsBatching() && !m_bIsClientSpace )
+	{
+		BatchLine( m_BatchLines, vStart, vEnd, m_DrawColor );
+		return;
+	}
+
 	float scale = VectorLength( vEnd-vStart ) / ( s_fOneUnitLength * 16 );
 
  	meshBuilder.Begin(m_pMesh, MATERIAL_LINES, 1);
@@ -1014,6 +1021,17 @@ void CRender::DrawHandle( const Vector &vCenter, const Vector2D *vOffset )
 
 	int size = m_nHandleSize;
 
+	if ( IsBatching() && ( m_nHandleType == HANDLE_SQUARE || m_nHandleType == HANDLE_CROSS ) )
+	{
+		Vector2D vBatchCenter;
+		TransformPoint( vBatchCenter, vCenter );
+		if ( vOffset )
+			vBatchCenter += *vOffset;
+		RoundVector( vBatchCenter );
+		BatchHandle( vBatchCenter );
+		return;
+	}
+
 	bool bPopMode = BeginClientSpace();
 
 	Vector2D vCenter2D;
@@ -1043,6 +1061,117 @@ void CRender::DrawHandle( const Vector &vCenter, const Vector2D *vOffset )
 
 	if ( bPopMode )
 		EndClientSpace();
+}
+
+static const int BATCH_VERTICES = 16384;
+
+void CRender::BeginBatch()
+{
+	Assert( !m_bBatching );
+	m_bBatching = true;
+	GetCamera()->GetViewPort( m_nBatchWidth, m_nBatchHeight );
+	m_BatchHandlePixels.SetCount( ( m_nBatchWidth * m_nBatchHeight + 31 ) / 32 );
+	m_BatchHandlePixels.FillWithValue( 0 );
+}
+
+void CRender::EndBatch()
+{
+	FlushBatch( m_BatchLines, MATERIAL_LINES, false );
+	FlushBatch( m_BatchHandleLines, MATERIAL_LINES, true );
+	FlushBatch( m_BatchHandleQuads, MATERIAL_QUADS, true );
+	m_bBatching = false;
+}
+
+void CRender::BatchLine( CUtlVector<BatchVertex_t> &batch, const Vector &vStart, const Vector &vEnd, const Color &color )
+{
+	BatchVertex_t *pVertices = batch.Base() + batch.AddMultipleToTail( 2 );
+	pVertices[0].m_vecPosition = vStart;
+	pVertices[0].m_Color = color;
+	pVertices[1].m_vecPosition = vEnd;
+	pVertices[1].m_Color = color;
+
+	if ( batch.Count() >= BATCH_VERTICES )
+		FlushBatch( batch, MATERIAL_LINES, &batch != &m_BatchLines );
+}
+
+void CRender::BatchLineLoop( int nPoints, const Vector *pPoints )
+{
+	for ( int i = 0, j = nPoints - 1; i < nPoints; j = i++ )
+		BatchLine( m_BatchLines, pPoints[j], pPoints[i], m_DrawColor );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Collects the shapes DrawCross and DrawFilledRect draw for a handle.
+//-----------------------------------------------------------------------------
+void CRender::BatchHandle( const Vector2D &vCenter )
+{
+	const int size = m_nHandleSize;
+	if ( vCenter.x < -size || vCenter.y < -size || vCenter.x > m_nBatchWidth + size || vCenter.y > m_nBatchHeight + size )
+		return;
+
+	if ( m_nHandleType == HANDLE_CROSS )
+	{
+		const Vector2D ul( vCenter.x - size + 1, vCenter.y - size + 1 );
+		const Vector2D lr( vCenter.x + size, vCenter.y + size );
+		BatchLine( m_BatchHandleLines, Vector( ul.x, ul.y, 0 ), Vector( lr.x, lr.y, 0 ), m_HandleColor );
+		BatchLine( m_BatchHandleLines, Vector( ul.x, lr.y - 1, 0 ), Vector( lr.x, ul.y - 1, 0 ), m_HandleColor );
+		return;
+	}
+
+	// The faces of a solid share their corners, and most corners of a solid coincide in a 2D view.
+	const int x = (int)vCenter.x, y = (int)vCenter.y;
+	if ( x >= 0 && y >= 0 && x < m_nBatchWidth && y < m_nBatchHeight )
+	{
+		const int nPixel = y * m_nBatchWidth + x;
+		uint32 &nBits = m_BatchHandlePixels[nPixel / 32];
+		const uint32 nMask = 1u << ( nPixel % 32 );
+		if ( nBits & nMask )
+			return;
+		nBits |= nMask;
+	}
+
+	BatchVertex_t *pVertices = m_BatchHandleQuads.Base() + m_BatchHandleQuads.AddMultipleToTail( 8 );
+	for ( int nQuad = 0; nQuad < 2; nQuad++, pVertices += 4 )
+	{
+		const Vector2D ul( vCenter.x - size + nQuad, vCenter.y - size + nQuad );
+		const Vector2D lr( vCenter.x + size + 1 - nQuad, vCenter.y + size + 1 - nQuad );
+		pVertices[0].m_vecPosition.Init( ul.x, ul.y, 0 );
+		pVertices[1].m_vecPosition.Init( lr.x, ul.y, 0 );
+		pVertices[2].m_vecPosition.Init( lr.x, lr.y, 0 );
+		pVertices[3].m_vecPosition.Init( ul.x, lr.y, 0 );
+		for ( int i = 0; i < 4; i++ )
+			pVertices[i].m_Color = nQuad ? m_HandleColor : Color( 0, 0, 0, 255 );
+	}
+
+	if ( m_BatchHandleQuads.Count() >= BATCH_VERTICES )
+		FlushBatch( m_BatchHandleQuads, MATERIAL_QUADS, true );
+}
+
+void CRender::FlushBatch( CUtlVector<BatchVertex_t> &batch, MaterialPrimitiveType_t type, bool bClientSpace )
+{
+	if ( !batch.Count() )
+		return;
+
+	// Text, sprites and models drawn since the last flush leave their own material bound.
+	SetRenderMode( m_eDefaultRenderMode, true );
+
+	const bool bPopMode = bClientSpace && BeginClientSpace();
+
+	meshBuilder.Begin( m_pMesh, type, batch.Count() / ( type == MATERIAL_QUADS ? 4 : 2 ) );
+	FOR_EACH_VEC( batch, i )
+	{
+		meshBuilder.Position3fv( batch[i].m_vecPosition.Base() );
+		meshBuilder.Color4ubv( (byte*)&batch[i].m_Color );
+		meshBuilder.TexCoord2f( 0, 0, 0 );
+		meshBuilder.AdvanceVertex();
+	}
+	meshBuilder.End();
+	m_pMesh->Draw();
+
+	if ( bPopMode )
+		EndClientSpace();
+
+	batch.RemoveAll();
 }
 
 CCamera *CRender::GetCamera()
@@ -1126,6 +1255,12 @@ void CRender::DrawArrow( Vector const &vStart, Vector const &vEnd )
 
 void CRender::DrawPolyLine( int nPoints, const Vector *Points )
 {
+	if ( IsBatching() && !m_bIsClientSpace )
+	{
+		BatchLineLoop( nPoints, Points );
+		return;
+	}
+
 	// Draw the box bottom, top, and one corner edge.
 
 	meshBuilder.Begin( m_pMesh, MATERIAL_LINE_LOOP, nPoints );
@@ -1599,8 +1734,7 @@ void CRender::SetRenderMode(EditorRenderMode_t eRenderMode, bool bForce)
 
 		case RENDER_MODE_TEXTURED:
 		case RENDER_MODE_TEXTURED_SHADED:
-		case RENDER_MODE_LIGHT_PREVIEW2:
-		case RENDER_MODE_LIGHT_PREVIEW_RAYTRACED:
+		case RENDER_MODE_LIGHT_PREVIEW:
 			if (m_pBoundMaterial)
 			{
 				if( m_pBoundMaterial->GetPropertyFlag( MATERIAL_PROPERTY_NEEDS_BUMPED_LIGHTMAPS ) )
@@ -1628,12 +1762,6 @@ void CRender::SetRenderMode(EditorRenderMode_t eRenderMode, bool bForce)
 	pRenderContext->SetIntRenderingParameter(INT_RENDERPARM_ENABLE_FIXED_LIGHTING,0);
 	if (eRenderMode==RENDER_MODE_TEXTURED_SHADED)
 		pRenderContext->SetIntRenderingParameter(INT_RENDERPARM_ENABLE_FIXED_LIGHTING,1);
-
-	if (
-		(eRenderMode==RENDER_MODE_LIGHT_PREVIEW2) || 
-		(eRenderMode==RENDER_MODE_LIGHT_PREVIEW_RAYTRACED)
-		)
-		pRenderContext->SetIntRenderingParameter(INT_RENDERPARM_ENABLE_FIXED_LIGHTING,2);
 
 	m_pMesh = pRenderContext->GetDynamicMesh( true, NULL, NULL, m_pCurrentMaterial );
 

@@ -1146,6 +1146,7 @@ private:
 	int UpscaleCaps() override;
 	int RayReconstructionStatus() override;
 	void RequestUpscaleProbe() override;
+	bool HasPendingPipelines() override;
 
 	// Selective equality is valid only after a normal-geometry replay of the same scene depth.
 	bool m_bDepthPrepassResolved = false;

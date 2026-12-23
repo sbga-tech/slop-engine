@@ -28,11 +28,6 @@ enum
 	//
 	TWN_SELCHANGED,		// The texture window selection has changed.
 	TWN_LBUTTONDBLCLK,	// The user double clicked in the texture window.
-
-	//
-	// Posted by CLightingPreviewResultsWindow
-	//
-	LPRV_WINDOWCLOSED,
 };
 
 

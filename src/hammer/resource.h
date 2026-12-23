@@ -960,7 +960,6 @@
 #define IDC_PASTE_SPECIAL_MAKE_UNIQUE   1646
 #define IDC_PASTE_SPECIAL_ADD_PREFIX    1647
 #define IDC_CHECK1                      1648
-#define IDC_RAD_HDR                     1648
 #define ID_DISP_NOHULL_COLL             1648
 #define IDC_SHOWHIDDENTARGETS           1648
 #define IDC_MANIFEST_CENTER_AROUND_BRUSH 1648
@@ -1294,7 +1293,6 @@
 #define ID_ENABLE_LIGHT_PREVIEW_CUSTOM_FILENAME 33108
 #define ID_VIEW_LIGHTINGPREVIEW         33109
 #define ID_MAP_TOGGLELIGHTPREVIEW       33110
-#define ID_VIEW_LIGHTINGPREVIEW_RAYTRACED 33111
 #define ID_EDIT_FINDENTITIES            33113
 #define ID_VIEW_SHOW_HELPERS            33114
 #define ID_TOOLS_DISP_DRAW3D            33116
@@ -1449,6 +1447,7 @@
 #define IDS_HIDDEN_ILLEGALLY            40020
 #define IDS_KILL_INPUT_RACE_CONDITION   40021
 #define IDS_BAD_OVERLAY                 40022
+#define IDS_MULTIPLE_SUNS               40023
 #define IDS_NOPLAYERSTART_DESC          40500
 #define IDS_MIXEDFACES_DESC             40501
 #define IDS_DUPLICATEPLANES_DESC        40502
@@ -1472,6 +1471,7 @@
 #define IDS_HIDDEN_ILLEGALLY_DESC       40520
 #define IDS_KILL_INPUT_RACE_CONDITION_DESC 40521
 #define IDS_DAB_OVERLAY_DESC            40522
+#define IDS_MULTIPLE_SUNS_DESC          40523
 #define IDS_LOADINGFILE                 41001
 #define IDS_CREATINGMESH                41002
 #define IDS_ERRLOADGRAPHIC              41003
@@ -1491,7 +1491,6 @@
 #define ID_VIEW_SELECTION_MODE_BAR      0xE80F
 #define ID_VIEW_MANIFEST_BAR            0xE811
 #define ID_HDR                          0xf000
-#define IDC_LPRVWINDOW                  0xf010
 
 // Next default values for new objects
 // 

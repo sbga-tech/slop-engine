@@ -60,7 +60,6 @@
 #include "TransformDlg.h"
 #include "VisGroup.h"
 #include "hammer.h"
-#include "ibsplighting.h"
 #include "camera.h"
 #include "MapDiffDlg.h"
 #include "StockSolids.h"
@@ -69,6 +68,7 @@
 #include "foundrytool.h"
 #include "fadedlg.h"
 #include "p4lib/ip4.h"
+#include "lightpreview.h"
 #include "culltreenode.h"
 #include "gridnav.h"
 #include "configmanager.h"
@@ -124,12 +124,6 @@ BEGIN_MESSAGE_MAP(CMapDoc, CDocument)
 	ON_COMMAND(ID_EDIT_APPLYTEXTURE, OnEditApplytexture)
 	ON_COMMAND(ID_TOOLS_SUBTRACTSELECTION, OnToolsSubtractselection)
 	ON_UPDATE_COMMAND_UI(ID_TOOLS_SUBTRACTSELECTION, OnUpdateEditSelection)
-	ON_COMMAND(ID_MAP_ENABLELIGHTPREVIEW, OnEnableLightPreview)
-	ON_COMMAND(ID_ENABLE_LIGHT_PREVIEW_CUSTOM_FILENAME, OnEnableLightPreviewCustomFilename)
-	ON_COMMAND(ID_MAP_DISABLELIGHTPREVIEW, OnDisableLightPreview)
-	ON_COMMAND(ID_MAP_UPDATELIGHTPREVIEW, OnUpdateLightPreview)
-	ON_COMMAND(ID_MAP_TOGGLELIGHTPREVIEW, OnToggleLightPreview)
-	ON_COMMAND(ID_MAP_ABORTLIGHTCALCULATION, OnAbortLightCalculation)
 	ON_COMMAND(ID_EDIT_COPYWC, OnEditCopy)
 	ON_UPDATE_COMMAND_UI(ID_EDIT_COPYWC, OnUpdateEditSelection)
 	ON_COMMAND(ID_EDIT_PASTEWC, OnEditPaste)
@@ -511,7 +505,6 @@ CMapDoc::CMapDoc(void)
 
 	s_ActiveDocs.AddToTail(this);
 
-	m_pBSPLighting = 0;
 	m_pPortalFile = NULL;
 
 	m_SmoothingGroupVisual = 0;
@@ -629,7 +622,6 @@ CMapDoc::~CMapDoc(void)
 		m_pFoW = NULL;
 	}
 
-	OnDisableLightPreview();
 }
 
 
@@ -1190,7 +1182,7 @@ CMapEntity *CMapDoc::FindEntity(const char *pszClassName, float x, float y, floa
 		FindInfo.Pos[1] = rint(y);
 		FindInfo.Pos[2] = rint(z);
 
-		m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)FindEntityCallback, (DWORD)&FindInfo, MAPCLASS_TYPE(CMapEntity));
+		m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)FindEntityCallback, (uintp)&FindInfo, MAPCLASS_TYPE(CMapEntity));
 
 		if (FindInfo.pEntityFound != NULL)
 		{
@@ -1236,7 +1228,7 @@ CMapEntity *CMapDoc::FindEntityByHammerID( int nHammerID )
 
 	memset(&FindInfo, 0, sizeof(FindInfo));
 	FindInfo.m_nHammerID = nHammerID;
-	m_pWorld->EnumChildren( (ENUMMAPCHILDRENPROC)FindEntityByHammerIDCallback, (DWORD)&FindInfo, MAPCLASS_TYPE(CMapEntity) );
+	m_pWorld->EnumChildren( (ENUMMAPCHILDRENPROC)FindEntityByHammerIDCallback, (uintp)&FindInfo, MAPCLASS_TYPE(CMapEntity) );
 
 	return FindInfo.m_pEntityFound;
 }
@@ -1475,7 +1467,7 @@ void CMapDoc::OnMapShowSelectedBrushNumber()
 
 	// Enumerate the visible brushes..
 	m_pWorld->EnumChildrenRecurseGroupsOnly(
-		(ENUMMAPCHILDRENPROC)&CMapDoc::GetBrushNumberCallback, (DWORD)&info, MAPCLASS_TYPE(CMapSolid));
+		(ENUMMAPCHILDRENPROC)&CMapDoc::GetBrushNumberCallback, (uintp)&info, MAPCLASS_TYPE(CMapSolid));
 
 	CString str;
 	if ( info.m_bFound )
@@ -3575,6 +3567,7 @@ void CMapDoc::DeleteContents(void)
 
 	if ( m_pWorld )
 	{
+		LightPreview::Invalidate();
 		delete m_pWorld;
 		m_pWorld = NULL;
 	}
@@ -4146,9 +4139,6 @@ void CMapDoc::OnCloseDocument(void)
 //-----------------------------------------------------------------------------
 BOOL CMapDoc::OnSaveDocument(LPCTSTR lpszPathName) 
 {
-	if( m_pBSPLighting )
-		m_pBSPLighting->Serialize();
-
 	// UNDONE: prefab serialization must be redone
 	if (m_bEditingPrefab)
 	{
@@ -4379,6 +4369,9 @@ void CMapDoc::UpdateAllCameras(const Vector *vecViewPos, const Vector *vecLookAt
 // walk through all views
 void CMapDoc::UpdateAllViews(int nFlags, UpdateBox *ub )
 {
+	if ( nFlags & ( MAPVIEW_UPDATE_OBJECTS | MAPVIEW_UPDATE_ANIMATION | MAPVIEW_UPDATE_VISGROUP_STATE | MAPVIEW_UPDATE_VISGROUP_ALL ) )
+		LightPreview::Invalidate();
+
 	POSITION p = GetFirstViewPosition();
 
 	while (p)
@@ -4395,9 +4388,9 @@ void CMapDoc::UpdateAllViews(int nFlags, UpdateBox *ub )
 //-----------------------------------------------------------------------------
 // Purpose: used during iteration, tells an map entity to 
 //-----------------------------------------------------------------------------
-static BOOL _UpdateAnimation( CMapClass *mapClass, float animTime )
+static BOOL _UpdateAnimation( CMapClass *mapClass, uintp animTime )
 {
-	mapClass->UpdateAnimation( animTime );
+	mapClass->UpdateAnimation( *(const float *)animTime );
 	return TRUE;
 }
 
@@ -4436,15 +4429,10 @@ void CMapDoc::UpdateAnimation( void )
 	}
 
 	// get current animation time from animation toolbar
-	union {
-		float fl;
-		DWORD dw;
-	} animTime;
-	
-	animTime.fl = GetAnimationTime();
+	const float animTime = GetAnimationTime();
 
 	// iterate through all CMapEntity object and update their animation frame matrix
-	m_pWorld->EnumChildren( ENUMMAPCHILDRENPROC(_UpdateAnimation), animTime.dw, MAPCLASS_TYPE(CMapAnimator) );
+	m_pWorld->EnumChildren( _UpdateAnimation, (uintp)&animTime, MAPCLASS_TYPE(CMapAnimator) );
 
 }
 
@@ -4624,7 +4612,7 @@ void CMapDoc::SelectRegion( BoundBox *pBox, bool bInsideOnly, bool ResetSelectio
 		SelectObject(NULL, scSaveChanges);
 	}
 
-	m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)SelectInBox, (DWORD)&info);
+	m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)SelectInBox, (uintp)&info);
 }
 
 
@@ -4642,7 +4630,7 @@ void CMapDoc::SelectLogicalRegion( const Vector2D &vecMins, const Vector2D &vecM
 
 	SelectObject(NULL, scSaveChanges);
 
-	m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)SelectInLogicalBox, (DWORD)&info);
+	m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)SelectInLogicalBox, (uintp)&info);
 }
 
 bool CMapDoc::SelectObject(CMapClass *pObj, int cmd)
@@ -5100,7 +5088,7 @@ void CMapDoc::OnEditApplytexture(void)
 			((CMapSolid*)pobj)->SetTexture(GetDefaultTextureName());
 		}
 
-		pobj->EnumChildren((ENUMMAPCHILDRENPROC)ApplyTextureToSolid, (DWORD)GetDefaultTextureName(), MAPCLASS_TYPE(CMapSolid));
+		pobj->EnumChildren((ENUMMAPCHILDRENPROC)ApplyTextureToSolid, (uintp)GetDefaultTextureName(), MAPCLASS_TYPE(CMapSolid));
 	}
 
 	SetModifiedFlag();
@@ -5154,14 +5142,14 @@ void CMapDoc::OnEditToEntity(void)
 		//
 		else if (pObject->IsGroup())
 		{
-			pObject->EnumChildren(ENUMMAPCHILDRENPROC(CopyObjectsToList), DWORD(&newobjects), MAPCLASS_TYPE(CMapSolid));
+			pObject->EnumChildren(ENUMMAPCHILDRENPROC(CopyObjectsToList), (uintp)&newobjects, MAPCLASS_TYPE(CMapSolid));
 		}
 		//
 		// If the object is an entity, add any solid children of the entity to our list.
 		//
 		else if (pObject->IsMapClass(MAPCLASS_TYPE(CMapEntity)))
 		{
-			pObject->EnumChildren(ENUMMAPCHILDRENPROC(CopyObjectsToList), DWORD(&newobjects), MAPCLASS_TYPE(CMapSolid));
+			pObject->EnumChildren(ENUMMAPCHILDRENPROC(CopyObjectsToList), (uintp)&newobjects, MAPCLASS_TYPE(CMapSolid));
 
 			//
 			// See if there is more than one solid entity selected. If so, we'll need to prompt the user
@@ -6889,7 +6877,13 @@ void CMapDoc::OnMapGridlower(void)
 		return;
 	}
 
-	m_nGridSpacing = m_nGridSpacing / 2;
+	SetGridSpacing( m_nGridSpacing / 2 );
+}
+
+
+void CMapDoc::SetGridSpacing(int nSpacing)
+{
+	m_nGridSpacing = nSpacing;
 	UpdateAllViews( MAPVIEW_OPTIONS_CHANGED );
 	UpdateStatusBarSnap();
 }
@@ -6903,9 +6897,7 @@ void CMapDoc::OnMapGridhigher(void)
 	if(m_nGridSpacing >= 512)
 		return;
 
-	m_nGridSpacing = m_nGridSpacing * 2;
-	UpdateAllViews( MAPVIEW_OPTIONS_CHANGED );
-	UpdateStatusBarSnap();
+	SetGridSpacing( m_nGridSpacing * 2 );
 }
 
 
@@ -7258,8 +7250,12 @@ void CMapDoc::OnFileRunmap(void)
 	// rad
 	if ((dlg.m_iLight) && (m_pGame->szLIGHT[0] != '\0'))
 	{
+		// vrad_restir: light the BSP itself, which the enhanced lighting is bound to, then bake that into <map>.light.
 		strcpy(cmd.szRun, "$light_exe");
-		sprintf(cmd.szParms, "%s -game $gamedir %s$path\\$file", dlg.m_bHDRLight ? "-both" : "", dlg.m_iLight == 2 ? "-noextra " : "" );
+		sprintf(cmd.szParms, "-fast -game $gamedir $path\\$file");
+		cmds.Add(cmd);
+		sprintf(cmd.szParms, "-restir_shadowmaps %s -restir_skyibl -restir_maxbounces 8 -restir_hlight_density 2 -restir_lightdir $bspdir -game $gamedir $path\\$file",
+			dlg.m_iLight == 2 ? "-fast" : "-final");
 		cmds.Add(cmd);
 	}
 
@@ -7558,7 +7554,7 @@ void CMapDoc::UpdateForApplicator(BOOL bApplicator)
 				Solids.AddToTail(pSolid);
 			}
 
-			pObject->EnumChildren((ENUMMAPCHILDRENPROC)AddLeavesToListCallback, (DWORD)&Solids, MAPCLASS_TYPE(CMapSolid));
+			pObject->EnumChildren((ENUMMAPCHILDRENPROC)AddLeavesToListCallback, (uintp)&Solids, MAPCLASS_TYPE(CMapSolid));
 		}
 
 		//
@@ -9557,7 +9553,7 @@ void CMapDoc::ReplaceTextures(LPCTSTR pszFind, LPCTSTR pszReplace, BOOL bEveryth
 			SelectObject(NULL, scClear);
 		}
 
-		m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)ReplaceTexFunc, (DWORD)&info, MAPCLASS_TYPE(CMapSolid));
+		m_pWorld->EnumChildren((ENUMMAPCHILDRENPROC)ReplaceTexFunc, (uintp)&info, MAPCLASS_TYPE(CMapSolid));
 	}
 	else
 	{
@@ -9587,7 +9583,7 @@ void CMapDoc::ReplaceTextures(LPCTSTR pszFind, LPCTSTR pszReplace, BOOL bEveryth
 			{
 				ReplaceTexFunc((CMapSolid *)pobj, &info);
 			}
-			pobj->EnumChildren((ENUMMAPCHILDRENPROC)ReplaceTexFunc, (DWORD)&info, MAPCLASS_TYPE(CMapSolid));
+			pobj->EnumChildren((ENUMMAPCHILDRENPROC)ReplaceTexFunc, (uintp)&info, MAPCLASS_TYPE(CMapSolid));
 		}
 	}
 
@@ -9713,7 +9709,7 @@ void CMapDoc::BatchReplaceTextures( FileHandle_t fp )
 		}
 
 		// Search and replace all key textures with val.
-		m_pWorld->EnumChildren( ( ENUMMAPCHILDRENPROC )BatchReplaceTextureCallback, ( DWORD )&Info, MAPCLASS_TYPE( CMapSolid ) ); 
+		m_pWorld->EnumChildren( ( ENUMMAPCHILDRENPROC )BatchReplaceTextureCallback, (uintp)&Info, MAPCLASS_TYPE( CMapSolid ) ); 
 next_line:;
 	}
 }
@@ -10755,7 +10751,7 @@ void CMapDoc::OnFileExporttodxf(void)
 	info.pWorld = m_pWorld;
 	info.fp = fp;
 
-	m_pWorld->EnumChildren(ENUMMAPCHILDRENPROC(SaveDXF), DWORD(&info), MAPCLASS_TYPE(CMapSolid));
+	m_pWorld->EnumChildren(ENUMMAPCHILDRENPROC(SaveDXF), (uintp)&info, MAPCLASS_TYPE(CMapSolid));
 
 	EndWaitCursor();
 
@@ -12143,7 +12139,7 @@ BOOL CMapDoc::UpdateVisibilityCallback(CMapClass *pObject, UpdateVisibilityData_
 		//
 		if ( ( dynamic_cast< CMapEntity * >( pObject ) ) != NULL || ( dynamic_cast< CMapWorld * >( pObject ) ) != NULL )
 		{
-			pObject->EnumChildren((ENUMMAPCHILDRENPROC)UpdateVisibilityCallback, (DWORD)pData);
+			pObject->EnumChildren((ENUMMAPCHILDRENPROC)UpdateVisibilityCallback, (uintp)pData);
 		}
 	}
 
@@ -12198,7 +12194,7 @@ void CMapDoc::UpdateVisibility(CMapClass *pObject)
 	UpdateVisibilityCallback(pObject, &data);
 	if (pObject->IsGroup())
 	{
-		pObject->EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)UpdateVisibilityCallback, (DWORD)&data);
+		pObject->EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)UpdateVisibilityCallback, (uintp)&data);
 	}
 }
 
@@ -12215,7 +12211,7 @@ void CMapDoc::UpdateVisibilityAll(void)
 	// Two stage recursion: first we recurse groups only, then from the callback we recurse
 	// solid children of entities.
 	//
-	m_pWorld->EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)UpdateVisibilityCallback, (DWORD)&data);
+	m_pWorld->EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)UpdateVisibilityCallback, (uintp)&data);
 	m_pSelection->RemoveInvisibles();
 
 	CMainFrame *pwndMain = GetMainWnd();
@@ -12703,243 +12699,6 @@ ChunkFileResult_t CMapDoc::SaveViewSettingsVMF(CChunkFile *pFile, CSaveInfo *pSa
 		return eResult;
 
 	return(pFile->EndChunk());
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Turns on lighting preview mode by loading the BSP file with the
-//			same named as the VMF being edited.
-//-----------------------------------------------------------------------------
-void CMapDoc::InternalEnableLightPreview( bool bCustomFilename )
-{
-#if 0
-	OnDisableLightPreview();
-
-	m_pBSPLighting = CreateBSPLighting();
-	
-	// Either use the VMF filename or the last-exported VMF name.
-	CString strFile;
-	if( m_strLastExportFileName.GetLength() == 0 )
-		strFile = GetPathName();
-	else
-		strFile = m_strLastExportFileName;
-
-	// Convert the extension to .bsp
-	char *p = strFile.GetBuffer(MAX_PATH);
-	char *ext = strrchr(p, '.');
-	if( ext )
-	{
-		strcpy( ext, ".bsp" );
-	}
-
-
-	// Strip out the directory.
-	char *cur = p;
-	while ((cur = strstr(cur, "/")) != NULL)
-	{
-		*cur = '\\';
-	}
-
-	char fileName[MAX_PATH];
-
-	char *pLastSlash = p;
-	char *pTest;
-	while ((pTest = strstr(pLastSlash, "\\")) != NULL)
-	{
-		pLastSlash = pTest + 1;
-	}
-	
-	if( pLastSlash )
-		strcpy( fileName, pLastSlash );
-	else
-		strcpy( fileName, p );
-
-	strFile.ReleaseBuffer();
-
-
-	// Use <mod directory> + "/maps/" + <filename>
-	char fullPath[MAX_PATH*2];
-	sprintf( fullPath, "%s\\maps\\%s", g_pGameConfig->m_szModDir, fileName );
-
-	
-	// Only do the dialog if they said to or if the default BSP file doesn't exist.
-	if( !bCustomFilename )
-	{
-		FILE *fp = fopen( fullPath, "rb" );
-		if( fp )
-			fclose( fp );
-		else
-			bCustomFilename = true;
-	}
-
-
-	CString finalPath;
-	if( bCustomFilename )
-	{
-		CFileDialog dlg(
-			TRUE,		// bOpenFile
-			"bsp",		// default extension
-			fullPath,	// default filename,
-			OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT,	// flags
-			"BSP Files (*.bsp)|*.bsp|All Files (*.*)|*.*||",
-			NULL 		// filter
-			);
-
-		if( dlg.DoModal() != IDOK )
-			return;
-	
-		finalPath = dlg.GetPathName();
-	}
-	else
-	{
-		finalPath = fullPath;
-	}
-
-	if( !m_pBSPLighting->Load( finalPath ) )
-	{
-		char str[256];
-		Q_snprintf( str, sizeof(str), "Can't load lighting from '%s'.", finalPath );
-		AfxMessageBox( str );
-	}
-
-
-	// Switch the first mapview we find into 3D lighting preview.
-	POSITION viewPos = GetFirstViewPosition();
-	while( viewPos )
-	{
-		CView *pView = GetNextView( viewPos );
-		if (pView->IsKindOf(RUNTIME_CLASS(CMapView3D)))
-		{
-			CMapView3D *pView3D = (CMapView3D *)pView;
-			pView3D->SetDrawType( VIEW3D_LIGHTING_PREVIEW );
-			break;
-		}
-	}
-#endif
-}
-
-
-void CMapDoc::OnEnableLightPreview()
-{
-	InternalEnableLightPreview( false );
-}
-
-
-void CMapDoc::OnEnableLightPreviewCustomFilename()
-{
-	InternalEnableLightPreview( true );
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Turns off lighting preview mode.
-//-----------------------------------------------------------------------------
-void CMapDoc::OnDisableLightPreview()
-{
-#if 0
-	// Change any light preview views back to regular 3D.
-	POSITION p = GetFirstViewPosition();
-	while (p)
-	{
-		CView *pView = GetNextView(p);
-		if (pView->IsKindOf(RUNTIME_CLASS(CMapView3D)))
-		{
-			CMapView3D *pView3D = (CMapView3D *)pView;
-
-			if( pView3D->GetDrawType() == VIEW3D_LIGHTING_PREVIEW )
-				pView3D->SetDrawType( VIEW3D_TEXTURED );
-		}
-	}
-
-	if( m_pBSPLighting )
-	{
-		m_pBSPLighting->Release();
-		m_pBSPLighting = 0;
-	}
-#endif
-}
-
-
-void CMapDoc::OnUpdateLightPreview()
-{
-	if( !m_pBSPLighting )
-		return;
-
-	// Save out a file with just the ents.
-	char szFile[MAX_PATH];
-	strcpy(szFile, GetPathName());
-	szFile[strlen(szFile) - 1] = 'e';
-	
-	if( !SaveVMF( szFile, SAVEFLAGS_LIGHTSONLY ) )
-	{
-		CString str;
-		str.FormatMessage( IDS_CANT_SAVE_ENTS_FILE, szFile );
-		return;
-	}
-
-	// Get it in memory.
-	CUtlVector<char> fileData;
-	FILE *fp = fopen( szFile, "rb" );
-	if( !fp )
-	{
-		CString str;
-		str.FormatMessage( IDS_CANT_OPEN_ENTS_FILE, szFile );
-		AfxMessageBox( str, MB_OK );
-		return;
-	}
-
-	fseek( fp, 0, SEEK_END );
-	fileData.SetSize( ftell( fp ) + 1 );
-	fseek( fp, 0, SEEK_SET );
-	fread( fileData.Base(), 1, fileData.Count(), fp );
-	fclose( fp );
-
-	// Null-terminate it.
-	fileData[ fileData.Count() - 1 ] = 0;
-
-	// Tell the incremental lighting manager to relight.
-	m_pBSPLighting->StartLighting( fileData.Base() );
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CMapDoc::OnToggleLightPreview()
-{
-#if 0
-	if( m_pBSPLighting )
-	{
-		POSITION p = GetFirstViewPosition();
-		while (p)
-		{
-			CView *pView = GetNextView(p);
-			if (pView->IsKindOf(RUNTIME_CLASS(CMapView3D)))
-			{
-				CMapView3D *pView3D = (CMapView3D *)pView;
-
-				if( pView3D->GetDrawType() == VIEW3D_LIGHTING_PREVIEW )
-					pView3D->SetDrawType( VIEW3D_TEXTURED );
-				else if( pView3D->GetDrawType() == VIEW3D_TEXTURED )
-					pView3D->SetDrawType( VIEW3D_LIGHTING_PREVIEW );
-			}
-		}
-	}
-	else
-	{
-		// If no lighting is loaded, then load it.
-		OnEnableLightPreview();
-	}
-#endif
-}
-
-
-void CMapDoc::OnAbortLightCalculation()
-{
-	if( !m_pBSPLighting )
-		return;
-
-	m_pBSPLighting->Interrupt();
 }
 
 
@@ -13838,7 +13597,7 @@ void CMapDoc::OnInstancesCollapseSelectionRecursive()
 
 //--------------------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------
-static BOOL CountUsedModels( CMapClass *pobj, unsigned int dwParam )
+static BOOL CountUsedModels( CMapClass *pobj, uintp dwParam )
 {
 	CUtlVector<AssetUsageInfo_t> *pUsedModels = ( CUtlVector<AssetUsageInfo_t> * )dwParam;
 	if ( pobj->IsMapClass( MAPCLASS_TYPE( CMapEntity ) ) )
@@ -13881,7 +13640,7 @@ static BOOL CountUsedModels( CMapClass *pobj, unsigned int dwParam )
 //--------------------------------------------------------------------------------------------------
 void CMapDoc::GetUsedModels( CUtlVector<AssetUsageInfo_t> &usedModels )
 {
-	m_pWorld->EnumChildrenAndInstances( ( ENUMMAPCHILDRENPROC )CountUsedModels, ( unsigned int )&usedModels );
+	m_pWorld->EnumChildrenAndInstances( ( ENUMMAPCHILDRENPROC )CountUsedModels, (uintp)&usedModels );
 }
 
 

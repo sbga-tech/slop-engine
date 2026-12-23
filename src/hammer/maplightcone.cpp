@@ -579,8 +579,7 @@ void CMapLightCone::Render3D(CRender3D *pRender)
 		pRenderContext->Rotate(Angles[ROLL], 1, 0, 0);
 
 		if (
-			(pRender->GetCurrentRenderMode() != RENDER_MODE_LIGHT_PREVIEW2) &&
-			(pRender->GetCurrentRenderMode() != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) &&
+			(pRender->GetCurrentRenderMode() != RENDER_MODE_LIGHT_PREVIEW) &&
 			(GetSelectionState() != SELECT_MODIFY )
 			)
 		{

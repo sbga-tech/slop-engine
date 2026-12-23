@@ -95,6 +95,7 @@ class GDinputvariable
 		
 		inline int GetChoiceCount() { return m_Items.Count(); }
 		inline const char *GetChoiceCaption(int nChoice);
+		const GDIVITEM &GetItem(int nIndex) const { return m_Items.Element(nIndex); }
 
 		inline GDIV_TYPE GetType() { return m_eType; }
 		const char *GetTypeText(void);

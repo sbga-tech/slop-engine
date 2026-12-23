@@ -105,7 +105,7 @@ The remaining noise leaves the denoiser little to do. On the bake above OIDN rou
 
 Measured on `ep2_outland_09` with the earlier reservoir-reuse estimator and not repeated since (RTX 4070 SUPER, 920k luxels, one mode, no prop lighting): `-fast` 9 s, default 14 s, `-final` 34 s. Per-face HDR ratio against VRAD's bake: median 0.99 / 1.01 / 1.01 and 10th percentile 0.71 / 0.83 / 0.88 respectively.
 
-Run it with `.tools\vrad_restir.bat`. The tool's file system does not understand the `|appid_550|` mounts of `game\left4slop2\gameinfo.txt`, so the wrapper rewrites that file's search paths as loose retail paths into a private gameinfo under `.tmp\vrad_restir\gameinfo`, mounts the retail L4D2 layers the same way the game does, and runs `game\bin\x64\vrad_restir.exe` in place. A bare map name resolves under `game\left4slop2\maps`, then the retail `update`, `left4dead2_dlc3`..`left4dead2` map folders, then an extracted copy under `.tmp\vrad_restir\maps`; the `.light` is written to `game\left4slop2\maps` unless `-restir_lightdir` says otherwise. `L4D2_ROOT` defaults to the install found by `.tools\vrad_restir_steamapp.ps1` from the registry `SteamPath` and `steamapps\libraryfolders.vdf`; set it to an extracted copy to bake that instead.
+Run it with `.tools\vrad_restir.bat`. The tool reads `game\left4slop2\gameinfo.txt` directly, including its `|appid_550|` mounts, so `vrad_restir.exe -game game\left4slop2 <map>` works too; the wrapper adds the shipping options, resolves bare map names and keeps its own copy of the search paths under `.tmp\vrad_restir\gameinfo`. It mounts the retail L4D2 layers the same way the game does, and runs `game\bin\x64\vrad_restir.exe` in place. A bare map name resolves under `game\left4slop2\maps`, then the retail `update`, `left4dead2_dlc3`..`left4dead2` map folders, then an extracted copy under `.tmp\vrad_restir\maps`; the `.light` is written to `game\left4slop2\maps` unless `-restir_lightdir` says otherwise. `L4D2_ROOT` defaults to the install found by `.tools\vrad_restir_steamapp.ps1` from the registry `SteamPath` and `steamapps\libraryfolders.vdf`; set it to an extracted copy to bake that instead.
 
 Shipped L4D2 BSP v21 maps are accepted directly. The loader decodes v21 lump headers, LZMA payloads (including independently compressed game-lump payloads), 100-byte worldlights, and v8/v9 static-prop records into the ordinary SDK v20 tool representation. Output is written as a standard BSP v20 map: rewritten lighting/worldlights/ambient and ReSTIR data use SDK layouts, and converted static props are emitted as SDK v6 (v8 input) or SDK v10 (v9 input) records. Because those SDK records have no diffuse-modulation field, a v21 bake with static props also writes the `ptnt` game lump (version 1), one RGBA tint entry per prop in `sprp` order. The L4D2 engine adapter consumes `ptnt` on v20 maps and uses the same existing draw hooks as v21; v21 sources keep their original tint path. A v20 source without `ptnt` receives no tint lump.
 GPU work is submitted in adaptive, per-stage chunks. Each completed fence wait steers the next chunk toward a roughly 250 ms interval, clamped to the dispatch limit and the resident page's item count, so the compute-BVH backend remains below the Windows TDR threshold on slow GPUs without changing deterministic lighting results. This includes selected-light world-visibility pages; each chunk addresses its page-local service output before readback. Pacifier phases report exact canonicalization, upload, scene/BVH, bake-iteration, denoise, gather, and write work; verbose `-v` additionally prints resident/page heap peaks, page dimensions, and per-submit GPU/queue milliseconds. Bake stage submit/chunk summaries are emitted once after the bake instead of interleaving with the pacifier.
@@ -135,7 +135,18 @@ Running the executable directly from `game\bin\x64`:
 vrad_restir.exe -StaticPropLighting -TextureShadows -game <path to gameinfo dir> <path>\ep2_outland_09.bsp
 ```
 
-`gameinfo.txt` must be a tool-readable one: the engine-only `|appid_NNN|` search-path mounts are not resolved by the tool file system, so list the content directories and `.vpk` files explicitly (quote paths containing spaces). `tier0.dll`, `vstdlib.dll` and `filesystem_stdio.dll` must be beside the executable or on `PATH`.
+`|appid_NNN|` search paths in `gameinfo.txt` resolve to the Steam install of that app. `tier0.dll`, `vstdlib.dll` and `filesystem_stdio.dll` must be beside the executable or on `PATH`.
+
+### Lighting a new map
+
+`-restir_shadowmaps` binds to the lighting in the BSP, so a map fresh from `vbsp` and `vvis` takes two runs. Stock `vrad` is not needed. Hammer's Run Map does the same:
+
+```bat
+vrad_restir.exe -fast -game <mod> <map>
+vrad_restir.exe -restir_shadowmaps -final -restir_skyibl -restir_maxbounces 8 -restir_hlight_density 2 -restir_lightdir <mod>\maps -game <mod> <map>
+```
+
+`game/bin/left4slop2.fgd` gives the lights their `_shadowmap` and `_volumetric` keys in Hammer (see "Baked and runtime lights"). Add it to the game configuration after `left4dead2.fgd`; it includes `pbr_cubemaps.fgd`.
 
 ## The .light sidecar
 

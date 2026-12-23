@@ -595,7 +595,8 @@ void CCamera::CameraIdentityMatrix(VMatrix& Matrix)
 //-----------------------------------------------------------------------------
 void CCamera::BuildViewMatrix()
 {
-	// The camera transformation is produced by multiplying roll * yaw * pitch.
+	// The camera transformation is produced by multiplying roll * pitch * yaw, so that roll
+	// turns the picture without changing where the camera looks.
 	// This will transform a point from world space into quake camera space, 
 	// which is exactly what we want for our view matrix. However, quake
 	// camera space isn't the same as material system camera space, so
@@ -604,8 +605,8 @@ void CCamera::BuildViewMatrix()
 	
 	CameraIdentityMatrix( m_ViewMatrix );
 
-	RotateAroundAxis(m_ViewMatrix, m_fPitch, 0 );
 	RotateAroundAxis(m_ViewMatrix, m_fRoll, 1);
+	RotateAroundAxis(m_ViewMatrix, m_fPitch, 0 );
 	RotateAroundAxis(m_ViewMatrix, m_fYaw, 2);
 
 	// Translate the viewpoint to the world origin.

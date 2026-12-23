@@ -121,6 +121,7 @@ public:
 #endif
 
 	void RenderView2( bool bRenderingOverEngine );
+	bool RenderForCapture( const struct Render3DCaptureOptions &options );
 
 private:
 
@@ -169,7 +170,6 @@ private:
 	float m_fVerticalAcceleration;	// Up-down acceleration, in world units per second squared.
 
 	DrawType_t m_eDrawType;			// How we render - wireframe, flat, textured, lightmap grid, or lighting preview.
-	bool m_bLightingPreview;
 
 	CTitleWnd *m_pwndTitle;	// Title window.
 
@@ -181,7 +181,7 @@ private:
 
 	//{{AFX_MSG(CMapView3D)
 protected:
-	afx_msg void OnTimer(UINT nIDEvent);
+	afx_msg void OnTimer(UINT_PTR nIDEvent);
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
 	afx_msg void OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags);
 	afx_msg void OnSize(UINT nType, int cx, int cy);
@@ -202,7 +202,6 @@ protected:
 	afx_msg void OnView3dTextured(void);
 	afx_msg void OnView3dLightmapGrid(void);
 	afx_msg void OnView3dLightingPreview(void);
-	afx_msg void OnView3dLightingPreviewRayTraced(void);
 	//afx_msg void OnView3dEngine(void);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
 	afx_msg void OnKillFocus(CWnd *pNewWnd);

@@ -167,12 +167,6 @@ public:
 	{
 	}
 
-	
-	virtual void AddShadowingTriangles( CUtlVector<Vector> &tri_list )
-	{
-		// should add triangles representing the shadows this object would cast
-		// in lighting preview mode by adding 3 vector positions per triangle
-	}
 
 
 	//-----------------------------------------------------------------------------

@@ -26,7 +26,6 @@ class CModelBrowser;
 class CSearchReplaceDlg;
 class CFaceEditSheet;
 class CMessageWnd;
-class CLightingPreviewResultsWindow;
 
 
 class CMainFrame : public CMDIFrameWnd
@@ -89,8 +88,6 @@ public:
 	CTextureBar				m_TextureBar;
 	CManifestFilter			m_ManifestFilterControl;
 	CFaceEditSheet			*m_pFaceEditSheet;
-	CLightingPreviewResultsWindow *m_pLightingPreviewOutputWindow;
-	bool					m_bLightingPreviewOutputWindowShowing;
 
 	//CMapAnimationDlg m_AnimationDlg;
 
@@ -127,7 +124,7 @@ protected:
 	afx_msg void OnClose();
 	afx_msg void OnDestroy();
 	afx_msg void OnPaint();
-	afx_msg void OnTimer(UINT nIDEvent);
+	afx_msg void OnTimer(UINT_PTR nIDEvent);
 	afx_msg void OnToolsOptions();
 	afx_msg void OnViewDotACamera();
 	afx_msg void OnViewShowconnections();

@@ -4428,13 +4428,9 @@ void SunProjection( float lo, float hi, const Vector &snapped, float nominalRadi
 	const Vector &travel, const Vector &basisX, const Vector &basisY, int S, int U,
 	VMatrix &clip, VMatrix &clipToWorld, CViewSetup &setup, float depth[4] )
 {
-	float units=2*nominalRadius/U;
-	Vector origin=snapped+travel*(lo-1-DotProduct(snapped,travel));
-	depth[0]=0.1f; depth[1]=MAX(1.1f,hi-lo+2); depth[2]=units; depth[3]=0;
-	float rendered=ShadowMapScene_RenderedOrthoHalfExtent(nominalRadius,S,U);
 	VMatrix viewMatrix,projection;
-	ShadowMapScene_BuildViewMatrix(origin,travel,basisY,viewMatrix);
-	ShadowMapScene_BuildOrtho(rendered,rendered,depth[0],depth[1],projection); MatrixMultiply(projection,viewMatrix,clip);
+	const Vector origin=ShadowMapScene_SunChart(lo,hi,snapped,nominalRadius,travel,basisX,basisY,S,U,viewMatrix,projection,clip,depth);
+	const float rendered=ShadowMapScene_RenderedOrthoHalfExtent(nominalRadius,S,U);
 	// Invert the known orthographic camera analytically. The general inverse's
 	// absolute 1e-5 pivot cutoff rejects valid wide cutscene cascades.
 	viewMatrix.InverseTR( clipToWorld );
@@ -5067,37 +5063,7 @@ void ProjectionSelfCheck()
 
 void WriteDynamicLight( LocalLight_t &local, const DeferredLight_t &src )
 {
-	Vector forward;
-	AngleVectors( src.angles, &forward );
-	memset( &local.world, 0, sizeof(local.world) );
-	local.world.origin=src.origin;
-	local.world.intensity=src.color*src.intensity;
-	local.world.normal=forward;
-	local.world.cluster=-1;
-	local.world.type=src.spot ? emit_spotlight : emit_point;
-	local.world.style=0;
-	local.world.stopdot=cosf( DEG2RAD( ShadowMap_SpotInnerConeDegrees( src.innerCone, src.outerCone ) ) );
-	local.world.stopdot2=cosf( DEG2RAD( src.outerCone ) );
-	local.world.exponent=src.exponent > 0.0f ? src.exponent : 1.0f;
-	local.world.radius=src.radius;
-	const bool legacy=src.attenuation==vec3_origin;
-	local.world.constant_attn=src.attenuation.x;
-	local.world.linear_attn=src.attenuation.y;
-	local.world.quadratic_attn=legacy ? 1.0f : src.attenuation.z;
-	local.world.owner=src.id;
-	memset( &local.selected, 0, sizeof(local.selected) );
-	local.selected.lightId=0xffffffffu;
-	local.selected.type=src.spot ? DX12_SHADOW_LIGHT_SPOT : DX12_SHADOW_LIGHT_POINT;
-	local.selected.origin[0]=src.origin.x; local.selected.origin[1]=src.origin.y; local.selected.origin[2]=src.origin.z;
-	local.selected.direction[0]=forward.x; local.selected.direction[1]=forward.y; local.selected.direction[2]=forward.z;
-	local.selected.radiance[0]=local.world.intensity.x; local.selected.radiance[1]=local.world.intensity.y; local.selected.radiance[2]=local.world.intensity.z;
-	local.selected.constantAttn=local.world.constant_attn; local.selected.linearAttn=local.world.linear_attn;
-	local.selected.quadraticAttn=local.world.quadratic_attn; local.selected.exponent=local.world.exponent;
-	local.selected.innerConeCos=local.world.stopdot; local.selected.outerConeCos=local.world.stopdot2;
-	local.selected.attenuationRadius=src.radius;
-	local.selected.startFade=legacy ? src.radius*0.8f : src.startFade;
-	local.selected.endFade=legacy ? src.radius : src.endFade;
-	local.selected.capDist=src.capDist;
+	MapLight::WriteRecords( src, local.world, local.selected );
 	local.cullRadius = src.runtimeRadius > 0 ? src.runtimeRadius : src.radius;
 	local.dynamic=true; local.castShadow=src.shadow; local.volumetric=src.volumetric; local.bakedLightIndex=0xffffffffu; local.overlayWeight=1;
 	ShadowMapScene_LocalInfluence( local.world, g_State.worldMins, g_State.worldMaxs, local.influence );
@@ -5468,7 +5434,7 @@ void ParseMapLightEntities( const CUtlVector<char> &bakedEntities, KeyValues *ov
 			else if ( !V_stricmp(value,"light_environment") || !V_stricmp(value,"light_directional") )
 				info.classname=MAPLIGHT_DIRECTIONAL;
 			else continue;
-			if ( MapEntity_ExtractValue(data,"_volumetric",value) ) info.volumetric=atoi(value)!=0 ? 1 : 0;
+			if ( MapEntity_ExtractValue(data,"_volumetric",value) && value[0] ) info.volumetric=atoi(value)!=0 ? 1 : 0;
 		}
 		data=MapEntity_SkipToNextEntity(data,token);
 	}
@@ -6569,16 +6535,15 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			const LocalLight_t &local=LightByOwner(owner);
 			const DX12LightingSelectedLight &source=local.selected;
 			DX12LightCullLight &out=sources[l];
-			memset(&out,0,sizeof(out));
-			memcpy(out.origin,source.origin,sizeof(out.origin));
-			const bool spot=source.type==DX12_SHADOW_LIGHT_SPOT;
-			if ( spot ) memcpy(out.axis,source.direction,sizeof(out.axis));
-			out.cullRadius=local.cullRadius>0 ? local.cullRadius : local.shadowFar;
+			const float cullRadius=local.cullRadius>0 ? local.cullRadius : local.shadowFar;
+			out=LightCullDX12::LocalLight( source, cullRadius );
 			out.owner = uint32( ( owner & kDynamicOwnerBit ) ? g_Locals.Count() + ( owner & ~kDynamicOwnerBit ) : owner );
 			if ( local.projectedRow >= 0 )
 			{
-				out.innerConeCos = out.outerConeCos = source.outerConeCos;
+				memset( out.radiance, 0, sizeof( out.radiance ) );
+				out.innerConeCos = out.outerConeCos;
 				out.constantAttn = 1;
+				out.linearAttn = out.quadraticAttn = out.exponent = out.capDist = out.fadeEnd = 0;
 				out.fadeStart = float( local.projectedRow );
 				continue;
 			}
@@ -6586,12 +6551,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			// carries the whole styled radiance. The top-N choice only selects the moving-caster overlay and the shadow
 			// slot's fade weight, never whether the light is lit.
 			const float style=data->editorPreview ? 1.0f : data->packet.styles[source.style];
-			for ( int c=0;c<3;++c ) out.radiance[c]=source.radiance[c]*style;
-			out.innerConeCos=spot ? source.innerConeCos : -2.0f;
-			out.outerConeCos=spot ? source.outerConeCos : -2.0f;
-			out.constantAttn=source.constantAttn; out.linearAttn=source.linearAttn; out.quadraticAttn=source.quadraticAttn;
-			out.exponent=source.exponent; out.capDist=source.capDist;
-			out.fadeStart=source.startFade; out.fadeEnd=source.endFade;
+			for ( int c=0;c<3;++c ) out.radiance[c]*=style;
 		}
 		int next=localCount;
 		for ( int i=0; editorSun && i<g_EditorDirectionals.Count(); ++i )
@@ -6599,10 +6559,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			if ( i==g_EditorSun ) continue;
 			const EditorDirectional_t &light=g_EditorDirectionals[i];
 			DX12LightCullLight &out=sources[next++];
-			memset(&out,0,sizeof(out));
-			CopyVector3(light.travel,out.axis);
-			CopyVector3(light.radiance,out.radiance);
-			out.innerConeCos=out.outerConeCos=DX12_LIGHT_POINT_OUTER_CONE;
+			out=LightCullDX12::DirectionalLight( light.travel, light.radiance );
 			out.owner=uint32(g_Locals.Count()+g_Dynamic.Count()+i);
 		}
 		DX12LightCullView cullView;

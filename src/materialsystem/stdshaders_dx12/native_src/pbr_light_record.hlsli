@@ -14,7 +14,7 @@ struct PBRLightRecord
 	float4 axisOuter;      // light -> receiver axis and outer cone cos (no cone for a point/directional light)
 	float4 radianceInner;  // styled radiance, inner cone cos
 	float4 attenuationExp; // constant, linear, quadratic, cone exponent
-	float3 capFade;        // capDist, fadeStart, fadeEnd
+	float3 capFade;        // capDist (negative: diffuse only), fadeStart, fadeEnd
 	uint slots;            // PBR_LIGHT_SLOT_*
 };
 
@@ -129,7 +129,7 @@ float3 PBR_LightRadiance( PBRLightRecord light, float distanceSquared, float con
 	if ( light.originRadius.w == 0.0 )
 		return light.radianceInner.rgb;
 	float clampedDistance = max( sqrt( distanceSquared ), 1.0 );
-	float evaluationDistance = min( clampedDistance, light.capFade.x );
+	float evaluationDistance = min( clampedDistance, abs( light.capFade.x ) );
 	float denominator = light.attenuationExp.x + evaluationDistance * light.attenuationExp.y +
 		evaluationDistance * evaluationDistance * light.attenuationExp.z;
 	float falloff = denominator > 0.0 ? 1.0 / denominator : 0.0;
@@ -148,6 +148,12 @@ float3 PBR_LightRadiance( PBRLightRecord light, float distanceSquared, float con
 	// Preview owns the entire direct term. The bake's window only partitions light with its baked remainder.
 	const float window = editorPreview ? 1.0 : PBR_LightWindow( distanceSquared, light.originRadius.w );
 	return light.radianceInner.rgb * ( falloff * window );
+}
+
+// Hammer's preview of a light that the bake puts in the lightmap: no highlight, as in the game.
+bool PBR_LightDiffuseOnly( PBRLightRecord light )
+{
+	return light.capFade.x < 0.0;
 }
 
 // First static chart slot of the light, PBR_LIGHT_SLOT_NONE for an unshadowed light.

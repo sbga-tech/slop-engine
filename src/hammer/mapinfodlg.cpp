@@ -17,7 +17,7 @@
 #include <tier0/memdbgon.h>
 
 
-static BOOL CountObject(CMapClass *pobj);
+static BOOL CountObject(CMapClass *pobj, uintp dwParam);
 
 
 BEGIN_MESSAGE_MAP(CMapInfoDlg, CDialog)
@@ -33,7 +33,7 @@ END_MESSAGE_MAP()
 // Input  : *pobj - Object to count.
 // Output : Returns TRUE to continue enumerating.
 //-----------------------------------------------------------------------------
-static BOOL CountObject(CMapClass *pobj, unsigned int dwParam)
+static BOOL CountObject(CMapClass *pobj, uintp dwParam)
 {
 	CMapInfoDlg *pdlg = (CMapInfoDlg *)dwParam;
 
@@ -202,7 +202,7 @@ BOOL CMapInfoDlg::OnInitDialog(void)
 	m_uTextureMemory = 0;
 
 	// count objects!
-	pWorld->EnumChildren(ENUMMAPCHILDRENPROC(CountObject), (DWORD)this);
+	pWorld->EnumChildren(ENUMMAPCHILDRENPROC(CountObject), (uintp)this);
 
 	char szBuf[128];
 	ultoa(m_uSolidCount, szBuf, 10);

@@ -31,7 +31,8 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 
 	SHADER_FALLBACK
 	{
-		if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE )
+		// Most Left 4 Dead 2 skies have HDR textures only, and Hammer draws them without HDR.
+		if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE && params[BASETEXTURE]->IsDefined() )
 		{
 			return "Sky_DX9";
 		}

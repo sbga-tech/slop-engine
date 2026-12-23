@@ -48,14 +48,15 @@ void CCullTreeNode::AddCullTreeChild(CCullTreeNode *pChild)
 //-----------------------------------------------------------------------------
 void CCullTreeNode::AddCullTreeObject(CMapClass *pObject)
 {
-	// First make sure the object isn't already in this node.
-
-	// If it's already here, bail out.
-	if ( m_Objects.Find( pObject ) != -1 )
-		return;
-	
-	// Add the object.
 	m_Objects.AddToTail(pObject);
+}
+
+
+void CCullTreeNode::InsertCullTreeObject(CMapClass *pObject)
+{
+	pObject->m_pCullTree = this;
+	pObject->GetCullBox(pObject->m_vecCullTreeMins, pObject->m_vecCullTreeMaxs);
+	AddCullTreeObjectRecurse(pObject, pObject->m_vecCullTreeMins, pObject->m_vecCullTreeMaxs);
 }
 
 
@@ -63,33 +64,25 @@ void CCullTreeNode::AddCullTreeObject(CMapClass *pObject)
 // Purpose: 
 // Input  : pObject - 
 //-----------------------------------------------------------------------------
-void CCullTreeNode::AddCullTreeObjectRecurse(CMapClass *pObject)
+void CCullTreeNode::AddCullTreeObjectRecurse(CMapClass *pObject, const Vector &vecMins, const Vector &vecMaxs)
 {
 	//
 	// If the object intersects this node, add it to this node and recurse,
 	// testing each of our children in the same fashion.
 	//
-	Vector ObjMins;
-	Vector ObjMaxs;
-	pObject->GetCullBox(ObjMins, ObjMaxs);
-	if (BoxesIntersect(ObjMins, ObjMaxs, bmins, bmaxs))
+	if (!BoxesIntersect(vecMins, vecMaxs, bmins, bmaxs))
+		return;
+
+	if (!m_Children.Count())
 	{
-		int nChildCount = GetChildCount();
-		if (nChildCount != 0)
-		{
-			// dvs: we should split when appropriate!
-			// otherwise the tree becomes less optimal over time.
-			for (int nChild = 0; nChild < nChildCount; nChild++)
-			{
-				CCullTreeNode *pChild = GetCullTreeChild(nChild);
-				pChild->AddCullTreeObjectRecurse(pObject);
-			}
-		}
-		else
-		{
-			AddCullTreeObject(pObject);
-		}
+		AddCullTreeObject(pObject);
+		return;
 	}
+
+	// dvs: we should split when appropriate!
+	// otherwise the tree becomes less optimal over time.
+	FOR_EACH_VEC(m_Children, i)
+		m_Children[i]->AddCullTreeObjectRecurse(pObject, vecMins, vecMaxs);
 }
 
 
@@ -138,13 +131,24 @@ void CCullTreeNode::RemoveCullTreeObject(CMapClass *pObject)
 //-----------------------------------------------------------------------------
 void CCullTreeNode::RemoveCullTreeObjectRecurse(CMapClass *pObject)
 {
-	RemoveCullTreeObject(pObject);
+	if (pObject->m_pCullTree != this)
+		return;
 
-	for (int nChild = 0; nChild < m_Children.Count(); nChild++)
-	{
-		CCullTreeNode *pChild = m_Children[nChild];
-		pChild->RemoveCullTreeObjectRecurse(pObject);
-	}	
+	RemoveCullTreeObjectRecurse(pObject, pObject->m_vecCullTreeMins, pObject->m_vecCullTreeMaxs);
+	pObject->m_pCullTree = NULL;
+}
+
+
+void CCullTreeNode::RemoveCullTreeObjectRecurse(CMapClass *pObject, const Vector &vecMins, const Vector &vecMaxs)
+{
+	if (!BoxesIntersect(vecMins, vecMaxs, bmins, bmaxs))
+		return;
+
+	if (!m_Children.Count())
+		RemoveCullTreeObject(pObject);
+
+	FOR_EACH_VEC(m_Children, i)
+		m_Children[i]->RemoveCullTreeObjectRecurse(pObject, vecMins, vecMaxs);
 }
 
 
@@ -179,27 +183,6 @@ CCullTreeNode *CCullTreeNode::FindCullTreeObjectRecurse(CMapClass *pObject)
 
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : pObject - 
-//-----------------------------------------------------------------------------
-void CCullTreeNode::UpdateCullTreeObject(CMapClass *pObject)
-{
-	Vector mins;
-	Vector maxs;
-	pObject->GetCullBox(mins, maxs);
-
-	if (!BoxesIntersect(mins, maxs, bmins, bmaxs))
-	{
-		RemoveCullTreeObject(pObject);
-	}
-	else
-	{
-		AddCullTreeObject(pObject);
-	}
-}
-
-
-//-----------------------------------------------------------------------------
 // Purpose: Updates the culling tree due to a change in the bounding box of a
 //			given object within the tree. The object is added to any leaf nodes
 //			that it now intersects, and is removed from any leaf nodes that it
@@ -208,19 +191,14 @@ void CCullTreeNode::UpdateCullTreeObject(CMapClass *pObject)
 //-----------------------------------------------------------------------------
 void CCullTreeNode::UpdateCullTreeObjectRecurse(CMapClass *pObject)
 {
-	int nChildCount = GetChildCount();
-	if (nChildCount != 0)
-	{
-		for (int nChild = 0; nChild < nChildCount; nChild++)
-		{
-			CCullTreeNode *pChild = GetCullTreeChild(nChild);
-			pChild->UpdateCullTreeObjectRecurse(pObject);
-		}
-	}
-	else
-	{
-		UpdateCullTreeObject(pObject);
-	}
+	Vector mins;
+	Vector maxs;
+	pObject->GetCullBox(mins, maxs);
+	if (pObject->m_pCullTree == this && mins == pObject->m_vecCullTreeMins && maxs == pObject->m_vecCullTreeMaxs)
+		return;
+
+	RemoveCullTreeObjectRecurse(pObject);
+	InsertCullTreeObject(pObject);
 }
 
 

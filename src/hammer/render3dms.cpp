@@ -14,6 +14,7 @@
 #include "MapDoc.h"
 #include "MapEntity.h"
 #include "MapInstance.h"
+#include "MapSolid.h"
 #include "MapWorld.h"
 #include "Render3DMS.h"
 #include "SSolid.h"
@@ -24,7 +25,6 @@
 #include "TextureSystem.h"
 #include "ToolInterface.h"
 #include "StudioModel.h"
-#include "ibsplighting.h"
 #include "MapDisp.h"
 #include "ToolManager.h"
 #include "mapview.h"
@@ -35,7 +35,6 @@
 #include "maplightcone.h"
 #include "map_utils.h"
 #include "bitmap/floatbitmap.h"
-#include "lpreview_thread.h"
 #include "hammer.h"
 #include "mainfrm.h"
 #include "mathlib/halton.h"
@@ -46,6 +45,7 @@
 #include "..\fow\fow_trisoup.h"
 #include "..\fow\fow_lineoccluder.h"
 #include "gridnav.h"
+#include "lightpreview.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -71,7 +71,6 @@ static bool g_bShowStatistics = false;
 static bool g_bUseCullTree = true;
 static bool g_bRenderCullBoxes = false;
 
-int g_nBitmapGenerationCounter = 1;
 
 //-----------------------------------------------------------------------------
 // Purpose: Callback comparison function for sorting objects clicked on while
@@ -190,10 +189,6 @@ CRender3D::CRender3D(void) :
 	m_dwTimeLastFrame = 0;
 	m_fTimeElapsed = 0;
 
-	m_LastLPreviewCameraPos = Vector(1.0e22,1.0e22,1.0e22);
-	m_nLastLPreviewWidth = -1;
-	m_nLastLPreviewHeight = -1;
-
 	memset(&m_Pick, 0, sizeof(m_Pick));
 	m_Pick.bPicking = false;
 
@@ -203,7 +198,6 @@ CRender3D::CRender3D(void) :
 	{
 		m_pVertexColor[i] = 0;
 	}
-	m_bLightingPreview = false;
 
 	m_TranslucentRenderObjects.SetLessFunc( TranslucentObjectsLessFunc );
 
@@ -245,7 +239,7 @@ void CRender3D::BeginRenderHitTarget(CMapAtom *pObject, unsigned int uHandle)
 	}
 
 	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
-	pRenderContext->PushSelectionName((unsigned int)pObject);
+	pRenderContext->PushSelectionName( m_PickTargets.AddToTail( pObject ) );
 	pRenderContext->PushSelectionName(uHandle);
 }
 
@@ -273,7 +267,7 @@ void CRender3D::EndRenderHitTarget(void)
 		{
 			if (m_Pick.uSelectionBuffer[0] == 2)
 			{
-				m_Pick.Hits[m_Pick.nNumHits].pObject = (CMapClass *)m_Pick.uSelectionBuffer[3];
+				m_Pick.Hits[m_Pick.nNumHits].pObject = (CMapClass *)m_PickTargets[ m_Pick.uSelectionBuffer[3] ];
 				m_Pick.Hits[m_Pick.nNumHits].uData = m_Pick.uSelectionBuffer[4];
 				m_Pick.Hits[m_Pick.nNumHits].nDepth = m_Pick.uSelectionBuffer[1];
 				m_Pick.Hits[m_Pick.nNumHits].m_LocalMatrix = m_LocalMatrix.Head();
@@ -634,13 +628,9 @@ int CRender3D::ObjectsAt( float x, float y, float fWidth, float fHeight, HitInfo
 	EditorRenderMode_t eOldMode = GetDefaultRenderMode();
 	SetDefaultRenderMode( RENDER_MODE_TEXTURED );
 
-	bool bOldLightPreview = IsInLightingPreview();
-	SetInLightingPreview( false );
-
 	Render( false );
 
 	SetDefaultRenderMode( eOldMode );
-	SetInLightingPreview( bOldLightPreview );
 
 	m_Pick.bPicking = false;
 
@@ -648,14 +638,6 @@ int CRender3D::ObjectsAt( float x, float y, float fWidth, float fHeight, HitInfo
 	pRenderContext->SelectionMode(false);
 
 	return(m_Pick.nNumHits);
-}
-
-static ITexture *SetRenderTargetNamed(int nWhichTarget, char const *pRtName)
-{
-	CMatRenderContextPtr pRenderContext( materials );
-	ITexture *dest_rt=materials->FindTexture(pRtName, TEXTURE_GROUP_RENDER_TARGET );
-	pRenderContext->SetRenderTargetEx(nWhichTarget,dest_rt);
-	return dest_rt;
 }
 
 //-----------------------------------------------------------------------------
@@ -690,29 +672,15 @@ void CRender3D::StartRenderFrame( bool bRenderingOverEngine )
 	// We're drawing to this view now
 	if ( !m_bRenderingOverEngine )
 	{
-		MaterialSystemInterface()->SetView( m_WinData.hWnd );
+		if ( !m_pCaptureOptions )
+		{
+			MaterialSystemInterface()->SetView( m_WinData.hWnd );
+			MaterialSystemInterface()->BeginFrame( 0 );
+		}
 
 		int width, height;
 		pCamera->GetViewPort( width, height );
-		if (
-			(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW2) ||
-			(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED)
-			)
-		{
-			AllocateLightingPreviewtextures();
-
-			ITexture *first_rt=SetRenderTargetNamed(0,"_rt_albedo");
-			SetRenderTargetNamed(1,"_rt_normal");
-			SetRenderTargetNamed(2,"_rt_position");
-			int nTargetWidth = max( 32, min( width, first_rt->GetActualWidth() ) );
-			int nTargetHeight = max( 32, min( height, first_rt->GetActualHeight() ) );
-			pRenderContext->
-				Viewport(0, 0, nTargetWidth, nTargetHeight );
-			pRenderContext->ClearColor3ub(0,1,0);
-			pRenderContext->ClearBuffers( true, true );
-		}
-		else
-			pRenderContext->Viewport(0, 0, width, height);
+		pRenderContext->Viewport(0, 0, width, height);
 
 		//
 		// Setup the camera position, orientation, and FOV.
@@ -731,6 +699,7 @@ void CRender3D::StartRenderFrame( bool bRenderingOverEngine )
 			pRenderContext->SelectionBuffer(m_Pick.uSelectionBuffer, ARRAYSIZE(m_Pick.uSelectionBuffer));
 			pRenderContext->SelectionMode(true);
 			pRenderContext->ClearSelectionNames();
+			m_PickTargets.RemoveAll();
 
 			float aspect = (float)width / (float)height; 
 
@@ -796,763 +765,6 @@ void CRender3D::StartRenderFrame( bool bRenderingOverEngine )
 }
 
 
-static void SetNamedMaterialVar(IMaterial *pMat, char const *pVName, float fValue)
-{
-	IMaterialVar *pVar = pMat->FindVar( pVName, NULL );
-	pVar->SetFloatValue( fValue );
-}
-
-
-bool CompareLightPreview_Lights(CLightPreview_Light const &a, CLightPreview_Light const &b)
-{
-	return (a.m_flDistanceToEye > b.m_flDistanceToEye);
-}
-
-#define MAX_PREVIEW_LIGHTS 20								// max # of lights to process.
-
-
-void CRender3D::SendShadowTriangles( void )
-{
-	static int LastSendTimeStamp=-1;
-	if ( GetUpdateCounter( EVTYPE_FACE_CHANGED ) != LastSendTimeStamp )
-	{
-		LastSendTimeStamp = GetUpdateCounter( EVTYPE_FACE_CHANGED );
-		CUtlVector<Vector> *tri_list=new CUtlVector<Vector>;
-		CMapDoc *pDoc = m_pView->GetMapDoc();
-		CMapWorld *pWorld = pDoc->GetMapWorld();
-		
-		if ( !pWorld )
-			return;
-		
-		if (g_pLPreviewOutputBitmap)
-			delete g_pLPreviewOutputBitmap;
-		g_pLPreviewOutputBitmap = NULL;
-		EnumChildrenPos_t pos;
-		CMapClass *pChild = pWorld->GetFirstDescendent( pos );
-		while ( pChild )
-		{
-			if (pChild->IsVisible())
-				pChild->AddShadowingTriangles( *tri_list );
-			pChild = pWorld->GetNextDescendent( pos );
-		}
-		if ( tri_list->Count() )
-		{
-			MessageToLPreview msg( LPREVIEW_MSG_GEOM_DATA );
-			msg.m_pShadowTriangleList = tri_list;
-			g_HammerToLPreviewMsgQueue.QueueMessage( msg );
-		}
-		else
-			delete tri_list;
-	}
-	
-}
-
-
-static bool LightForString( char const *pLight, Vector& intensity )
-{
-	double r, g, b, scaler;
-
-	VectorFill( intensity, 0 );
-
-	// scanf into doubles, then assign, so it is vec_t size independent
-	r = g = b = scaler = 0;
-	double r_hdr,g_hdr,b_hdr,scaler_hdr;
-	int argCnt = sscanf ( pLight, "%lf %lf %lf %lf %lf %lf %lf %lf", 
-						  &r, &g, &b, &scaler, &r_hdr,&g_hdr,&b_hdr,&scaler_hdr );
-	
-	// This is a special case for HDR lights.  If we have a vector of [-1, -1, -1, 1], then we
-	// need to fall back to the non-HDR lighting since the HDR lighting hasn't been defined
-	// for this light source.
-	if( ( argCnt == 3 && r == -1.0f && g == -1.0f && b == -1.0f ) ||
-		( argCnt == 4 && r == -1.0f && g == -1.0f && b == -1.0f && scaler == 1.0f ) )
-	{
-		intensity.Init( -1.0f, -1.0f, -1.0f );
-		return true;
-	}
-	
-	if (argCnt==8) 											// 2 4-tuples
-	{
-		if (g_bHDR)
-		{
-			r=r_hdr;
-			g=g_hdr;
-			b=b_hdr;
-			scaler=scaler_hdr;
-		}
-		argCnt=4;
-	}
-	
-	intensity[0] = pow( r / 255.0, 2.2 ) * 255;				// convert to linear
-	
-	switch( argCnt)
-	{
-		case 1:
-			// The R,G,B values are all equal.
-			intensity[1] = intensity[2] = intensity[0]; 
-			break;
-			
-		case 3:
-		case 4:
-			// Save the other two G,B values.
-			intensity[1] = pow( g / 255.0, 2.2 ) * 255;
-			intensity[2] = pow( b / 255.0, 2.2 ) * 255;
-			
-			// Did we also get an "intensity" scaler value too?
-			if ( argCnt == 4 )
-			{
-				// Scale the normalized 0-255 R,G,B values by the intensity scaler
-				VectorScale( intensity, scaler / 255.0, intensity );
-			}
-			break;
-
-		default:
-			printf("unknown light specifier type - %s\n",pLight);
-			return false;
-	}
-	// change light to 0..1
-	intensity *= (1.0/255);
-	return true;
-}
-
-// ugly code copied from vrad and munged. Should move into a lib
-static bool LightForKey (CMapEntity *ent, char *key, Vector& intensity )
-{
-	char const *pLight = ent->GetKeyValue( key );
-
-	return LightForString( pLight, intensity );
-}
-
-static void GetVectorForKey( CMapEntity *e, char const *kname, Vector *out )
-{
-	Vector ret(-1,-1,-1);
-	char const *pk = e->GetKeyValue( kname );
-	if ( pk )
-	{
-		sscanf( pk, "%f %f %f", &(ret.x), &(ret.y), &(ret.z) );
-	}
-	*out=ret;
-}
-static float GetFloatForKey( CMapEntity *e, char const *kname)
-{
-	char const *pk = e->GetKeyValue( kname );
-	if ( pk )
-		return atof( pk );
-	else
-		return 0.0;
-}
-
-static void SetLightFalloffParams( CMapEntity *e, CLightingPreviewLightDescription &l)
-{
-	float d50=GetFloatForKey(e,"_fifty_percent_distance");
-	if (d50)
-	{
-		float d0=GetFloatForKey(e,"_zero_percent_distance");
-		l.SetupNewStyleAttenuation( d50, d0 );
-	}
-	else
-	{
-		float c = GetFloatForKey (e, "_constant_attn");
-		float b = GetFloatForKey (e, "_linear_attn");
-		float a = GetFloatForKey (e, "_quadratic_attn");
-		
-		l.SetupOldStyleAttenuation( a, b, c );
-	}
-}
-
-static bool ParseLightAmbient( CMapEntity *e, CLightingPreviewLightDescription &out )
-{
-	if( LightForKey( e, "_ambient", out.m_Color ) == 0 )
-		return false;
-	return true;
-
-}
-
-static bool ParseLightGeneric( CMapEntity *e, CLightingPreviewLightDescription &out )
-{
-	// returns false if it doesn't like the light
-
-	// get intensity
-	if( g_bHDR )
-	{
-		if( LightForKey( e, "_lightHDR", out.m_Color ) == 0 ||
-			( out.m_Color.x == -1.0f && 
-			  out.m_Color.y == -1.0f && 
-			  out.m_Color.z == -1.0f ) )
-		{
-			LightForKey( e, "_light", out.m_Color );
-		}
-	}
-	else
-	{
-		LightForKey( e, "_light", out.m_Color );
-	}
-	
-	// handle spot falloffs
-	if ( out.m_Type == MATERIAL_LIGHT_SPOT )
-	{
-		out.m_Theta=GetFloatForKey(e, "_inner_cone");
-		out.m_Theta *= (M_PI/180.0);
-		out.m_Phi=GetFloatForKey(e,"_cone");
-		out.m_Phi *= (M_PI/180.0);
-		out.m_Falloff=GetFloatForKey(e,"_exponent");
-	}
-
-
-	// check angle, targets
-#if 0														// !!bug!!
-	target = e->m_KeyValues.GetValue( "target");
-	if (target[0])
-	{	// point towards target
-		entity_t		*e2;
-		char	        *target;
-		e2 = FindTargetEntity (target);
-		if (!e2)
-			Warning("WARNING: light at (%i %i %i) has missing target\n",
-					(int)dl->light.origin[0], (int)dl->light.origin[1], (int)dl->light.origin[2]);
-		else
-		{
-			Vector dest;
-			GetVectorForKey (e2, "origin", &dest);
-			VectorSubtract (dest, dl->light.origin, dl->light.normal);
-			VectorNormalize (dl->light.normal);
-		}
-	}
-	else
-#endif
-	{	
-		// point down angle
-		Vector angles;
-		GetVectorForKey( e, "angles", &angles );
-		float pitch = GetFloatForKey( e,"pitch");
-		float angle = GetFloatForKey( e,"angle" );
-		SetupLightNormalFromProps( QAngle( angles.x, angles.y, angles.z ), angle, pitch, 
-								   out.m_Direction );
-	}
-	if ( out.m_Type == MATERIAL_LIGHT_DIRECTIONAL )
-	{
-		out.m_Range = 0;
-		out.m_Attenuation2 = out.m_Attenuation1 = out.m_Attenuation0 = 0;
-		out.m_Direction *= -1;
-	}
-	else
-		SetLightFalloffParams( e, out );
-	return true;
-}
-
-// when there are multiple lighting environments, we are supposed to ignore but the first
-static bool s_bAddedLightEnvironmentAlready;
-
-
-
-
-static void AddEntityLightToLightList( 
-	CMapEntity *e,
-	CUtlIntrusiveList<CLightingPreviewLightDescription> &listout )
-{
-	char const *pszClassName=e->GetClassName();
-	if (pszClassName)
-	{
-		CLightingPreviewLightDescription new_l;
-		new_l.Init( e->m_nObjectID );
-		e->GetOrigin( new_l.m_Position );
-		new_l.m_Range = 0;
-
-		if ( (! s_bAddedLightEnvironmentAlready ) &&
-			 (! stricmp( pszClassName, "light_environment" ) ))
-		{
-			const int N_FAKE_LIGHTS_FOR_AMBIENT = 100.0;
-			const float AMBIENT_LIGHT_DISTANCE = 100000;
-			const float AMBIENT_LIGHT_JITTER = 2.0 *
-				sqrt( AMBIENT_LIGHT_DISTANCE * AMBIENT_LIGHT_DISTANCE * 2 * M_PI / N_FAKE_LIGHTS_FOR_AMBIENT );
-			// lets add the sun to the list!
-			new_l.m_Type = MATERIAL_LIGHT_DIRECTIONAL;
-			if ( ParseLightGeneric(e,new_l) )
-			{
-				new_l.m_Position = new_l.m_Direction * AMBIENT_LIGHT_DISTANCE;
-				new_l.RecalculateDerivedValues();
-				CLightingPreviewLightDescription *pNew = new CLightingPreviewLightDescription;
-			    *pNew = new_l;
-				listout.AddToHead( pNew );
-				s_bAddedLightEnvironmentAlready = true;
-			}
-			// now, add the ambient sphere. We will approximate as "N" directional lights
-			if ( ParseLightAmbient( e, new_l ) )
-			{
-				DirectionalSampler_t sampler;
-				Vector color = new_l.m_Color;
-				for( int i = 0; i < N_FAKE_LIGHTS_FOR_AMBIENT; i++)
-				{
-					new_l.Init( 0x80000000 | i );			// special id for ambient
-					new_l.m_Type = MATERIAL_LIGHT_DIRECTIONAL;
-					Vector dir = sampler.NextValue();
-					if ( dir.z < 0 )
-					{
-						continue;
-					}
-					new_l.m_Direction = dir;
-					new_l.m_Position = new_l.m_Direction * AMBIENT_LIGHT_DISTANCE;
-					new_l.m_flJitterAmount = AMBIENT_LIGHT_JITTER;
-					new_l.m_Color = color * ( 1.0 / N_FAKE_LIGHTS_FOR_AMBIENT );
-					new_l.RecalculateDerivedValues();
-					CLightingPreviewLightDescription *pNew = new CLightingPreviewLightDescription;
-					*pNew = new_l;
-					listout.AddToHead( pNew );
-				}
-			}
-		}
-		else if ( (! stricmp( pszClassName, "light" ) ))
-		{
-			// add point light to list
-			new_l.m_Type = MATERIAL_LIGHT_POINT;
-			if ( ParseLightGeneric(e,new_l) )
-			{
-				new_l.RecalculateDerivedValues();
-				CLightingPreviewLightDescription *pNew = new CLightingPreviewLightDescription;
-				*pNew = new_l;
-				listout.AddToHead( pNew );
-			}
-		}
-		else if ( (! stricmp( pszClassName, "light_spot" ) ))
-		{
-			// add point light to list
-			new_l.m_Type = MATERIAL_LIGHT_SPOT;
-			if ( ParseLightGeneric(e,new_l) )
-			{
-				new_l.RecalculateDerivedValues();
-				CLightingPreviewLightDescription *pNew = new CLightingPreviewLightDescription;
-				*pNew = new_l;
-				listout.AddToHead( pNew );
-			}
-		}
-	}
-}
-
-
-CUtlIntrusiveList<CLightingPreviewLightDescription> CRender3D::BuildLightList( void  ) const
-{
-	CUtlIntrusiveList<CLightingPreviewLightDescription> pRet;
-	CMapDoc *pDoc = m_pView->GetMapDoc();
-	CMapWorld *pWorld = pDoc->GetMapWorld();
-	
-	if ( pWorld )
-	{
-	
-		EnumChildrenPos_t pos;
-		CMapClass *pChild = pWorld->GetFirstDescendent( pos );
-		while ( pChild )
-		{
-			CMapEntity *pLightEntity=dynamic_cast<CMapEntity*>( pChild );
-			if (pLightEntity && (pLightEntity->m_EntityTypeFlags & ENTITY_FLAG_IS_LIGHT ) &&
-				(pLightEntity->IsVisible()) )
-				AddEntityLightToLightList( pLightEntity, pRet );
-			pChild = pWorld->GetNextDescendent( pos );
-		}
-	}
-	return pRet;
-}
-
-void CRender3D::SendLightList( void )
-{
-	// send light list to lighting preview thread in priority order
-
-	static int LastSendTimeStamp=-1;
-	s_bAddedLightEnvironmentAlready = false;
-	if ( GetUpdateCounter( EVTYPE_LIGHTING_CHANGED ) != LastSendTimeStamp )
-	{
-		LastSendTimeStamp = GetUpdateCounter( EVTYPE_LIGHTING_CHANGED );
-		if (g_pLPreviewOutputBitmap)
-			delete g_pLPreviewOutputBitmap;
-		g_pLPreviewOutputBitmap = NULL;
-		// now, get list of lights
-		CUtlIntrusiveList<CLightingPreviewLightDescription> pList = BuildLightList( );
-		MessageToLPreview Msg( LPREVIEW_MSG_LIGHT_DATA );
-		Msg.m_LightList = pList;								// thread deletes
-		CCamera *pCamera = GetCamera();
-		pCamera->GetViewPoint( Msg.m_EyePosition );
-	
-		g_HammerToLPreviewMsgQueue.QueueMessage( Msg );
-	}
-}
-
-void DrawScreenSpaceLightRectangle(
-	CMeshBuilder &meshBuilder,
-	int nDestX, int nDestY, int nWidth, int nHeight,	// Rect to draw into in screen space
-	float flSrcTextureX0, float flSrcTextureY0,		// which texel you want to appear at destx/y
-	float flSrcTextureX1, float flSrcTextureY1,		// which texel you want to appear at destx+width-1, desty+height-1
-	int nSrcTextureWidth, int nSrcTextureHeight,		// needed for fixup
-	LightDesc_t const &light,
-	CMatRenderContextPtr &pRenderContext )
-{
-	int nScreenWidth, nScreenHeight;
-	pRenderContext->GetRenderTargetDimensions( nScreenWidth, nScreenHeight );
-	float flLeftX = nDestX - 0.5f;
-	float flRightX = nDestX + nWidth - 0.5f;
-
-	float flTopY = nDestY - 0.5f;
-	float flBottomY = nDestY + nHeight - 0.5f;
-
-	float flSubrectWidth = flSrcTextureX1 - flSrcTextureX0;
-	float flSubrectHeight = flSrcTextureY1 - flSrcTextureY0;
-
-	float flTexelsPerPixelX = ( nWidth > 1 ) ? flSubrectWidth / ( nWidth - 1 ) : 0.0f;
-	float flTexelsPerPixelY = ( nHeight > 1 ) ? flSubrectHeight / ( nHeight - 1 ) : 0.0f;
-
-	float flLeftU = flSrcTextureX0 + 0.5f - ( 0.5f * flTexelsPerPixelX );
-	float flRightU = flSrcTextureX1 + 0.5f + ( 0.5f * flTexelsPerPixelX );
-	float flTopV = flSrcTextureY0 + 0.5f - ( 0.5f * flTexelsPerPixelY );
-	float flBottomV = flSrcTextureY1 + 0.5f + ( 0.5f * flTexelsPerPixelY );
-
-	float flOOTexWidth = 1.0f / nSrcTextureWidth;
-	float flOOTexHeight = 1.0f / nSrcTextureHeight;
-	flLeftU *= flOOTexWidth;
-	flRightU *= flOOTexWidth;
-	flTopV *= flOOTexHeight;
-	flBottomV *= flOOTexHeight;
-
-	// Get the current viewport size
-	int vx, vy, vw, vh;
-	pRenderContext->GetViewport( vx, vy, vw, vh );
-
-	// map from screen pixel coords to -1..1
-	flRightX = FLerp( -1, 1, 0, vw, flRightX );
-	flLeftX = FLerp( -1, 1, 0, vw, flLeftX );
-	flTopY = FLerp( 1, -1, 0, vh ,flTopY );
-	flBottomY = FLerp( 1, -1, 0, vh, flBottomY );
-
-	Vector color_intens = light.m_Color;
-	Vector spot_dir = light.m_Direction;
-	for ( int corner = 0; corner < 4; corner++ )
-	{
-		bool bLeft = (corner==0) || (corner==3);
-		meshBuilder.Position3f( (bLeft) ? flLeftX : flRightX, (corner & 2) ? flBottomY : flTopY, 0.0f );
-		meshBuilder.TexCoord2f( 0, (bLeft) ? flLeftU : flRightU, (corner & 2) ? flBottomV : flTopV );
-		float pdot = light.m_PhiDot;
-		float tdot = light.m_ThetaDot;
-		if ( light.m_Type == MATERIAL_LIGHT_POINT )
-		{
-			// model point light as a spot with infinite inner radius
-			pdot = 1.0e10;
-			tdot = 0.5;
-		}
-		meshBuilder.TexCoord4f( 1, color_intens.x, color_intens.y, color_intens.z, tdot );
-		meshBuilder.TexCoord4f( 2, spot_dir.x, spot_dir.y, spot_dir.z, pdot );
-		meshBuilder.TexCoord3fv( 3, light.m_Position.Base() );
-		meshBuilder.TexCoord4f( 4, light.m_Attenuation2, light.m_Attenuation1, light.m_Attenuation0, 1.0 );
-		meshBuilder.AdvanceVertex();
-	}
-	
-}
-
-#define APPLYSIGN( posneg, incr ) ( ( posneg ) ? ( incr ) : ( - ( incr ) ) )
-
-static int s_CubeIndices[]={
-	5, 4, 6,												// front
-	6, 7, 5,
-	4, 0, 2,												// rside
-	2, 6, 4,
-	2, 0, 1,												// back
-	1, 3, 2,
-	1, 0, 4,												// top
-	4, 5, 1,
-	6, 2, 3,												// bot
-	3, 7, 6,
-	5, 7, 3,												// lside
-	3, 1, 5
-};
-
-int DrawWorldSpaceLightCube(
-	CMeshBuilder &meshBuilder,
-	CMatRenderContextPtr &pRenderContext,
-	LightDesc_t const &light,
-	int nIndex )
-{
-	Vector color_intens = light.m_Color;
-	Vector spot_dir = light.m_Direction;
-	float rad = light.DistanceAtWhichBrightnessIsLessThan( 1.0/ 255 );
-
-	Vector vecProjectionPlane0 = CrossProduct( spot_dir, Vector( 0, 1, 0 ) ) + CrossProduct( spot_dir, Vector( 1, 0, 0 ) );
-	vecProjectionPlane0.NormalizeInPlace();
-	Vector vecProjectionPlane1 = CrossProduct( spot_dir, vecProjectionPlane0 );
-	Assert( fabs( DotProduct( spot_dir, vecProjectionPlane0 ) ) < 0.01 );
-	Assert( fabs( DotProduct( spot_dir, vecProjectionPlane1 ) ) < 0.01 );
-	Assert( fabs( DotProduct( vecProjectionPlane0, vecProjectionPlane1 ) ) < 0.01 );
-
-	for ( int corner = 0; corner < 8; corner++ )
-	{
-		Vector vecPnt = light.m_Position;
-		vecPnt.x += APPLYSIGN( corner & 1, rad );
-		vecPnt.y += APPLYSIGN( corner & 2, rad );
-		vecPnt.z += APPLYSIGN( corner & 4, rad );
-
-		meshBuilder.Position3fv( vecPnt.Base() );
-		//meshBuilder.TexCoord2f( 0, (bLeft) ? flLeftU : flRightU, (corner & 2) ? flBottomV : flTopV );
-		float pdot = light.m_PhiDot;
-		float tdot = light.m_ThetaDot;
-		if ( light.m_Type == MATERIAL_LIGHT_POINT )
-		{
-			// model point light as a spot with infinite inner radius
-			pdot = 1.0e10;
-			tdot = 0.5;
-		}
-		meshBuilder.TexCoord4f( 1, color_intens.x, color_intens.y, color_intens.z, tdot );
-		meshBuilder.TexCoord4f( 2, spot_dir.x, spot_dir.y, spot_dir.z, pdot );
-		meshBuilder.TexCoord3fv( 3, light.m_Position.Base() );
-		meshBuilder.TexCoord4f( 4, light.m_Attenuation2, light.m_Attenuation1, light.m_Attenuation0, 1.0 );
-		meshBuilder.AdvanceVertex();
-	}
-	// now, output indices
-	for( int i = 0; i < ARRAYSIZE( s_CubeIndices ); i++ )
-	{
-		meshBuilder.FastIndex( s_CubeIndices[i] + nIndex );
-	}
-	return 8;
-
-}
-
-int DrawWorldSpaceLightPyramid(
-	CMeshBuilder &meshBuilder,
-	CMatRenderContextPtr &pRenderContext,
-	LightDesc_t const &light,
-	int nIndex )
-{
-	if ( light.m_PhiDot < 0.0001 )
-		return DrawWorldSpaceLightCube( meshBuilder, pRenderContext, light, nIndex );
-	Vector color_intens = light.m_Color;
-	Vector spot_dir = light.m_Direction;
-	// now, we need to find two vectors perpendicular to each other and the ray direction
-	Vector vecProjectionPlane0 = CrossProduct( spot_dir, Vector( 0, 1, 0 ) ) + CrossProduct( spot_dir, Vector( 1, 0, 0 ) );
-	vecProjectionPlane0.NormalizeInPlace();
-	Vector vecProjectionPlane1 = CrossProduct( spot_dir, vecProjectionPlane0 );
-	Assert( fabs( DotProduct( spot_dir, vecProjectionPlane0 ) ) < 0.01 );
-	Assert( fabs( DotProduct( spot_dir, vecProjectionPlane1 ) ) < 0.01 );
-	Assert( fabs( DotProduct( vecProjectionPlane0, vecProjectionPlane1 ) ) < 0.01 );
-
-
-	float dist = light.DistanceAtWhichBrightnessIsLessThan( 1.0/ 255 );
-
-	float flSpreadPerDistance = sqrt( 1.0 / ( light.m_PhiDot * light.m_PhiDot ) -1 );
-
-	float flEndRad = 2.0 * dist * flSpreadPerDistance;
-
-	for ( int corner = 0; corner < 5; corner++ )
-	{
-		Vector vecPnt = light.m_Position;
-		Vector Color(1,1,1);
-		switch( corner )
-		{
-			case 0:
-				vecPnt += dist * spot_dir - flEndRad * vecProjectionPlane0 + flEndRad * vecProjectionPlane1;
-				Color.Init( 1, 0, 0 );
-				break;
-
-			case 1:
-				vecPnt += dist * spot_dir + flEndRad * vecProjectionPlane0 + flEndRad * vecProjectionPlane1;
-				Color.Init( 0, 1, 0 );
-				break;
-
-			case 2:
-				vecPnt += dist * spot_dir - flEndRad * vecProjectionPlane0 - flEndRad * vecProjectionPlane1;
-				Color.Init( 0, 0, 1 );
-				break;
-
-			case 3:
-				vecPnt += dist * spot_dir + flEndRad * vecProjectionPlane0 - flEndRad * vecProjectionPlane1;
-				Color.Init( 1, 0, 1 );
-				break;
-		}
-		meshBuilder.TexCoord3fv( 5, Color.Base() );
-		meshBuilder.Position3fv( vecPnt.Base() );
-		//meshBuilder.TexCoord2f( 0, (bLeft) ? flLeftU : flRightU, (corner & 2) ? flBottomV : flTopV );
-		float pdot = light.m_PhiDot;
-		float tdot = light.m_ThetaDot;
-		if ( light.m_Type == MATERIAL_LIGHT_POINT )
-		{
-			// model point light as a spot with infinite inner radius
-			pdot = 1.0e10;
-			tdot = 0.5;
-		}
-		meshBuilder.TexCoord4f( 1, color_intens.x, color_intens.y, color_intens.z, tdot );
-		meshBuilder.TexCoord4f( 2, spot_dir.x, spot_dir.y, spot_dir.z, pdot );
-		meshBuilder.TexCoord3fv( 3, light.m_Position.Base() );
-		meshBuilder.TexCoord4f( 4, light.m_Attenuation2, light.m_Attenuation1, light.m_Attenuation0, 1.0 );
-		meshBuilder.AdvanceVertex();
-	}
-	meshBuilder.FastIndex( nIndex + 1 );					// top
-	meshBuilder.FastIndex( nIndex + 0 );
-	meshBuilder.FastIndex( nIndex + 4 );
-
-	meshBuilder.FastIndex( nIndex + 2 );					// bottom
-	meshBuilder.FastIndex( nIndex + 3 );
-	meshBuilder.FastIndex( nIndex + 4 );
-
-	meshBuilder.FastIndex( nIndex + 3 );					// right
-	meshBuilder.FastIndex( nIndex + 1 );
-	meshBuilder.FastIndex( nIndex + 4 );
-
-	meshBuilder.FastIndex( nIndex + 0 );					// right
-	meshBuilder.FastIndex( nIndex + 2 );
-	meshBuilder.FastIndex( nIndex + 4 );
-
-
-	meshBuilder.FastIndex( nIndex + 0 );					// end cap
-	meshBuilder.FastIndex( nIndex + 1 );
-	meshBuilder.FastIndex( nIndex + 3 );
-	meshBuilder.FastIndex( nIndex + 3 );
-	meshBuilder.FastIndex( nIndex + 2 );
-	meshBuilder.FastIndex( nIndex + 0 );
-
-	return 5;
-
-}
-
-static Vector s_pCornerPoints[4]={
-	Vector( -1, -1, 0 ),
-	Vector( 1, -1, 0 ),
-	Vector( 1, 1, 0 ),
-	Vector( -1, 1, 0 )
-};
-
-int DrawWorldSpaceLightFullScreenQuad(
-	int nWidth, int nHeight,
-	CMeshBuilder &meshBuilder,
-	CMatRenderContextPtr &pRenderContext,
-	LightDesc_t const &light,
-	int nIndex )
-{
-	Vector color_intens = light.m_Color;
-	Vector spot_dir = light.m_Direction;
-	for ( int corner = 0; corner < 4; corner++ )
-	{
-		Vector vecPnt = s_pCornerPoints[corner];
-		meshBuilder.Position3fv( vecPnt.Base() );
-		float pdot = light.m_PhiDot;
-		float tdot = light.m_ThetaDot;
-		if ( light.m_Type == MATERIAL_LIGHT_POINT )
-		{
-			// model point light as a spot with infinite inner radius
-			pdot = 1.0e10;
-			tdot = 0.5;
-		}
-		meshBuilder.TexCoord4f( 1, color_intens.x, color_intens.y, color_intens.z, tdot );
-		meshBuilder.TexCoord4f( 2, spot_dir.x, spot_dir.y, spot_dir.z, pdot );
-		meshBuilder.TexCoord3fv( 3, light.m_Position.Base() );
-		meshBuilder.TexCoord4f( 4, light.m_Attenuation2, light.m_Attenuation1, light.m_Attenuation0, 1.0 );
-		meshBuilder.AdvanceVertex();
-	}
-	// now, output indices
-	meshBuilder.FastIndex( 2 + nIndex );
-	meshBuilder.FastIndex( 1 + nIndex );
-	meshBuilder.FastIndex( 0 + nIndex );
-
-	meshBuilder.FastIndex( 0 + nIndex );
-	meshBuilder.FastIndex( 3 + nIndex );
-	meshBuilder.FastIndex( 2 + nIndex );
-	return 4;
-}
-
-void CRender3D::AccumulateLights( CUtlPriorityQueue<CLightPreview_Light> &light_queue,
-								  CMatRenderContextPtr &pRenderContext,
-								  int nTargetWidth, int nTargetHeight,
-								  ITexture *dest_rt )
-{
-
-	IMaterial *add_0_to_1=materials->FindMaterial( "editor/addlight0",
-												   TEXTURE_GROUP_OTHER,true);
-				
-	ITexture *dest_rt_current=materials->FindTexture( "_rt_accbuf", TEXTURE_GROUP_RENDER_TARGET );
-
-	pRenderContext->SetRenderTarget( dest_rt_current );
-
-	pRenderContext->ClearColor3ub( 0, 0, 0);
-	pRenderContext->ClearBuffers( true, true );
-//	pRenderContext->Viewport(0, 0, nTargetWidth, nTargetHeight );
-
-
-	pRenderContext->Bind( add_0_to_1 );
-
-	int nlights = min( MAX_PREVIEW_LIGHTS, light_queue.Count() );
-
-	// now, lets build up a vertex buffer of lights
-	CMeshBuilder meshBuilder;
-	IMesh* pMesh = pRenderContext->GetDynamicMesh( true );
-	meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, 8 * nlights, 6 * 3 * 2 * nlights );
-	
-	int nIndex = 0;
-	for(int i=0; i < nlights ; i++)
-	{
-		LightDesc_t light = light_queue.ElementAtHead().m_Light;
-		light.RecalculateDerivedValues();
-		light_queue.RemoveAtHead();
-
-		nIndex += DrawWorldSpaceLightFullScreenQuad( nTargetWidth, nTargetHeight,
-													 meshBuilder, pRenderContext, light, nIndex );
-// 		if ( light.m_Type == MATERIAL_LIGHT_SPOT )
-// 			nIndex += DrawWorldSpaceLightPyramid( meshBuilder, pRenderContext, light, nIndex );
-// 		else
-// 			nIndex += DrawWorldSpaceLightCube( meshBuilder, pRenderContext, light, nIndex );
-// 		DrawScreenSpaceLightRectangle(
-// 			meshBuilder,
-// 			0, 0, nTargetWidth, nTargetHeight,
-// 			0,0,
-// 			nTargetWidth - 1, nTargetHeight -1,
-// 			dest_rt->GetActualWidth(),
-// 			dest_rt->GetActualHeight(),
-// 			light,
-// 			pRenderContext
-// 			);
-	}
-	meshBuilder.End();
-	pMesh->Draw();
-
-	pRenderContext->SetRenderTarget( NULL );
-				
-}
-
-void CRender3D::SendGBuffersToLightingThread( int nTargetWidth, int nTargetHeight )
-{
-	static bool did_dump=false;
-	CMatRenderContextPtr pRenderContext( MaterialSystemInterface() );
-	static char const *rts_to_transmit[]={"_rt_albedo","_rt_normal","_rt_position",
-										  "_rt_flags" };
-	MessageToLPreview Msg(LPREVIEW_MSG_G_BUFFERS);
-	for(int i=0; i < NELEMS( rts_to_transmit ); i++)
-	{
-		SetRenderTargetNamed(0,rts_to_transmit[i]);
-		FloatBitMap_t *fbm = new FloatBitMap_t( nTargetWidth, nTargetHeight );
-		Msg.m_pDefferedRenderingBMs[i]=fbm;
-							
-		if ( i != 3 )
-		{
-			// we have to reformat the data for the planar mode used by floatbm now
-			float *pTmpData = new float[ nTargetWidth * nTargetHeight * 4 ];
-			pRenderContext->ReadPixels( 0, 0, nTargetWidth, nTargetHeight, (uint8 *) pTmpData, 
-										IMAGE_FORMAT_RGBA32323232F );
-							
-			// reformat data
-			for( int nY = 0 ; nY < nTargetHeight; nY++ )
-				for( int nX = 0; nX < nTargetWidth; nX++ )	
-					for( int nComp = 0 ; nComp < 4; nComp++ )
-						fbm->Pixel( nX, nY, 0, nComp ) = pTmpData[ nComp + 4 * ( nX + nTargetWidth * nY ) ];
-			delete[] pTmpData;
-		}
-		if ( ( i == 0 ) && ( ! did_dump ) )
-		{
-			fbm->RaiseToPower( 1.0/ 2.2 );
-			fbm->WriteTGAFile("albedo.tga");
-			fbm->RaiseToPower( 2.2 );
-		}
-		if ( ( i == 1 ) && ( ! did_dump ) )
-		{
-			fbm->WriteTGAFile("normal.tga");
-		}
-	}
-	did_dump = true;
-	n_gbufs_queued++;
-	GetCamera()->GetViewPoint( Msg.m_EyePosition );
-	Msg.m_nBitmapGenerationCounter = g_nBitmapGenerationCounter;
-	g_HammerToLPreviewMsgQueue.QueueMessage( Msg );
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -1591,185 +803,19 @@ void CRender3D::EndRenderFrame(void)
 		}
 	}
 
+	if ( !m_bRenderingOverEngine && !m_pCaptureOptions )
+	{
+		MaterialSystemInterface()->EndFrame();
+	}
+
 	//
 	// Copy the GL buffer contents to our window's device context unless we're in pick mode.
 	//
 	if (!m_Pick.bPicking)
 	{
-		if (
-			(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW2) ||
-			(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED)
-			)
-		{
-			pRenderContext->Flush();
-			pRenderContext->SetRenderTarget( NULL );
-			pRenderContext->SetRenderTargetEx( 1,NULL );
-			pRenderContext->SetRenderTargetEx( 2,NULL );
-			pRenderContext->SetRenderTargetEx( 3,NULL );
-
-
-			ITexture *pRT = SetRenderTargetNamed(0,"_rt_accbuf");
-			pRenderContext->ClearColor3ub(0,0,0);
-			pRenderContext->ClearBuffers( true, true );
-
-			CCamera *pCamera = GetCamera();
-			int width, height;
-			pCamera->GetViewPort( width, height );
-
-			int nTargetWidth = min( width, pRT->GetActualWidth() );
-			int nTargetHeight = min( height, pRT->GetActualHeight() );
-
-			bool view_changed = false;
-
-			Vector new_vp;
-			pCamera->GetViewPoint( new_vp );
-
-			if ( (pCamera->GetYaw() != m_fLastLPreviewAngles[0] ) ||
-				 (pCamera->GetPitch() != m_fLastLPreviewAngles[1] ) ||
-				 (pCamera->GetRoll() != m_fLastLPreviewAngles[2] ) ||
-				 (m_nLastLPreviewHeight != height ) ||
-				 (m_nLastLPreviewWidth != width ) ||
-				 ( new_vp != m_LastLPreviewCameraPos ) ||
-				 (pCamera->GetZoom() != m_fLastLPreviewZoom ) )
-				view_changed = true;
-			if (m_pView->m_bUpdateView && (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED))
-			{
-
-				static float Last_SendTime=0;
-				// now, lets create floatbms with the deferred rendering data, so we can pass it to the lpreview thread
-				float newtime=Plat_FloatTime();
-				if (( n_gbufs_queued < 1 ) && ( newtime-Last_SendTime > 1.0) )
-				{
-					SendShadowTriangles();
-					SendLightList();							// send light list to render thread
-					if ( view_changed )
-					{
-						m_fLastLPreviewAngles[0] = pCamera->GetYaw();
-						m_fLastLPreviewAngles[1] = pCamera->GetPitch();
-						m_fLastLPreviewAngles[2] = pCamera->GetRoll();
-						m_LastLPreviewCameraPos = new_vp;
-						m_fLastLPreviewZoom = pCamera->GetZoom();
-						m_nLastLPreviewHeight = height;
-						m_nLastLPreviewWidth = width;
-
-
-						g_nBitmapGenerationCounter++;
-						Last_SendTime=newtime;
-						if (g_pLPreviewOutputBitmap)
-							delete g_pLPreviewOutputBitmap;
-						g_pLPreviewOutputBitmap = NULL;
-						SendGBuffersToLightingThread( nTargetWidth, nTargetHeight );
-
-						pRenderContext->SetRenderTarget( NULL );
-					}
-				}
-			}			
-			
-			// only update non-ray traced lpreview if we have no ray traced one or if the scene has changed
-			if (m_pView->m_bUpdateView || (m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) || 
-				(! g_pLPreviewOutputBitmap) )
-			{
-				SetRenderTargetNamed(0,"_rt_accbuf");
-				pRenderContext->ClearColor3ub( 0, 0, 0 );
-				MaterialSystemInterface()->ClearBuffers( true, true );
-
-				
-				pRenderContext->Viewport(0, 0, nTargetWidth, nTargetHeight );
-				pRenderContext->ClearColor3ub(0,0,0);
-				pRenderContext->ClearBuffers( true, true );
-				// now, copy albedo to screen
-				ITexture *dest_rt=materials->FindTexture("_rt_albedo", TEXTURE_GROUP_RENDER_TARGET );
-				int xl,yl,dest_width,dest_height;
-				pRenderContext->GetViewport( xl,yl,dest_width,dest_height);
-
-				CMapDoc *pDoc = m_pView->GetMapDoc();
-				CMapWorld *pWorld = pDoc->GetMapWorld();
-			
-				if ( !pWorld )
-					return;
-			
-				// now, get list of lights
-				CUtlIntrusiveList<CLightingPreviewLightDescription> lightList = BuildLightList();
-
-				CUtlPriorityQueue<CLightPreview_Light> light_queue( 0, 0, CompareLightPreview_Lights);
-
-				Vector eye_pnt;
-				pCamera->GetViewPoint(eye_pnt);
-				// now, add lights in priority order
-				for( CLightingPreviewLightDescription *pLight = lightList.Head(); pLight; pLight = pLight->m_pNext )
-				{
-					if (
-						( pLight->m_Type == MATERIAL_LIGHT_SPOT ) ||
-						( pLight->m_Type == MATERIAL_LIGHT_POINT ) )
-					{
-						Vector lpnt;
-						CLightPreview_Light tmplight;
-						tmplight.m_Light = *pLight;
-						tmplight.m_flDistanceToEye = pLight->m_Position.DistTo( eye_pnt );
-						light_queue.Insert(tmplight);
-					}
-				}
-				if ( light_queue.Count() == 0 )
-				{
-					// no lights for gpu preview? lets add a fake one
-					CLightPreview_Light tmplight;
-					tmplight.m_Light.m_Type = MATERIAL_LIGHT_POINT;
-					tmplight.m_Light.m_Color = Vector( 10, 10, 10 );
-					tmplight.m_Light.m_Position = Vector( 0, 0, 30000 );
-					tmplight.m_Light.m_Range = 1.0e20;
-					tmplight.m_Light.m_Attenuation0 = 1.0;
-					tmplight.m_Light.m_Attenuation1 = 0.0;
-					tmplight.m_Light.m_Attenuation2 = 0.0;
-					tmplight.m_flDistanceToEye = 1;
-					light_queue.Insert(tmplight);
-				}
-				// because of no blend support on ati, we have to ping pong. This needs an nvidia-specifc
-				// path for perf
-				AccumulateLights( light_queue, pRenderContext, nTargetWidth, nTargetHeight, dest_rt );
-				IMaterial *sample_last=materials->FindMaterial("editor/sample_result_1",
-															   TEXTURE_GROUP_OTHER,true);
-				pRenderContext->DrawScreenSpaceRectangle(
-					sample_last, xl, yl, dest_width, dest_height,
-					0,0,
-					nTargetWidth, nTargetHeight,
-					dest_rt->GetActualWidth(),
-					dest_rt->GetActualHeight());
-			}
-		}
-		if ( !m_bRenderingOverEngine )
+		if ( !m_bRenderingOverEngine && !m_pCaptureOptions )
 		{
 			MaterialSystemInterface()->SwapBuffers();
-		}
-
-		if ( (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) &&
-			 g_pLPreviewOutputBitmap )
-		{
-			// blit it
-			BITMAPINFOHEADER mybmh;
-			mybmh.biHeight=-g_pLPreviewOutputBitmap->Height();
-			mybmh.biSize=sizeof(BITMAPINFOHEADER);
-			// now, set up bitmapheader struct for StretchDIB
-			mybmh.biWidth=g_pLPreviewOutputBitmap->Width();
-			mybmh.biPlanes=1;
-			mybmh.biBitCount=32;
-			mybmh.biCompression=BI_RGB;
-			mybmh.biSizeImage=g_pLPreviewOutputBitmap->Width()*g_pLPreviewOutputBitmap->Height();
-
-			RECT wrect;
-			memset(&wrect,0,sizeof(wrect));
-  
-			CCamera *pCamera = GetCamera();
-			int width, height;
-			pCamera->GetViewPort( width, height );
-// 			StretchDIBits(
-// 				m_WinData.hDC,0,0,width,height,
-// 				0,0,g_pLPreviewOutputBitmap->Width(), g_pLPreviewOutputBitmap->Height(),
-// 				g_pLPreviewOutputBitmap->m_pBits, (BITMAPINFO *) &mybmh,
-// 				DIB_RGB_COLORS, SRCCOPY);
-
-			// remember that we blitted it
-			m_pView->m_nLastRaytracedBitmapRenderTimeStamp = 
-				GetUpdateCounter( EVTYPE_BITMAP_RECEIVED_FROM_LPREVIEW );
 		}
 
 		if (g_bShowStatistics)
@@ -2018,70 +1064,27 @@ void CRender3D::RenderFoW( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+void CRender3D::RenderForCapture( const Render3DCaptureOptions &options )
+{
+	struct ResetCapture
+	{
+		const Render3DCaptureOptions *&active;
+		~ResetCapture() { active = nullptr; }
+	} restore{ m_pCaptureOptions };
+	m_pCaptureOptions = &options;
+	Render( false );
+}
+
+
 void CRender3D::Render( bool bRenderingOverEngine )
 {
 	CMapDoc		*pDoc = m_pView->GetMapDoc();
 	CMapWorld	*pMapWorld = pDoc->GetMapWorld();
 	CManifest	*pManifest = pDoc->GetManifest();
 
-	bool view_changed = false;
-	
-	CCamera *pCamera = GetCamera();
-	Vector new_vp;
-	pCamera->GetViewPoint( new_vp );
-	int width, height;
-	pCamera->GetViewPort( width, height );
-
-	if ( GetMainWnd()->m_pLightingPreviewOutputWindow)
-	{
-		SendLightList();									// nop if nothing changed
-		SendShadowTriangles();								// nop if nothing changed
-	}
-	if ( (pCamera->GetYaw() != m_fLastLPreviewAngles[0] ) ||
-		 (pCamera->GetPitch() != m_fLastLPreviewAngles[1] ) ||
-		 (pCamera->GetRoll() != m_fLastLPreviewAngles[2] ) ||
-		 (m_nLastLPreviewHeight != height ) ||
-		 (m_nLastLPreviewWidth != width ) ||
-		 ( new_vp != m_LastLPreviewCameraPos ) ||
-		 (pCamera->GetZoom() != m_fLastLPreviewZoom ) )
-		view_changed = true;
-
-	if ( (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) &&
-		 g_pLPreviewOutputBitmap &&
-		 (! view_changed ) )
-	{
-		// blit it
-		BITMAPINFOHEADER mybmh;
-		mybmh.biHeight=-g_pLPreviewOutputBitmap->Height();
-		mybmh.biSize=sizeof(BITMAPINFOHEADER);
-		// now, set up bitmapheader struct for StretchDIB
-		mybmh.biWidth=g_pLPreviewOutputBitmap->Width();
-		mybmh.biPlanes=1;
-		mybmh.biBitCount=32;
-		mybmh.biCompression=BI_RGB;
-		mybmh.biSizeImage=g_pLPreviewOutputBitmap->Width()*g_pLPreviewOutputBitmap->Height();
-
-		RECT wrect;
-		memset(&wrect,0,sizeof(wrect));
-  
-		int width, height;
-		pCamera->GetViewPort( width, height );
-// 		StretchDIBits(
-// 			m_WinData.hDC,0,0,width,height,
-// 			0,0,g_pLPreviewOutputBitmap->Width(), g_pLPreviewOutputBitmap->Height(),
-// 			g_pLPreviewOutputBitmap->m_pBits, (BITMAPINFO *) &mybmh,
-// 			DIB_RGB_COLORS, SRCCOPY);
-		m_pView->m_nLastRaytracedBitmapRenderTimeStamp = 
-			GetUpdateCounter( EVTYPE_BITMAP_RECEIVED_FROM_LPREVIEW );
-//		return;
-	}
-
 	StartRenderFrame( bRenderingOverEngine );
 	
-	if (
-		( m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW2 ) &&
-		( m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED )
-		)
+	if ( m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW )
 		RenderWorldAxes();
 
 	//
@@ -2094,16 +1097,6 @@ void CRender3D::Render( bool bRenderingOverEngine )
 
 	m_TranslucentSortRendering = true;
 
-// 	if (IsInLightingPreview())
-// 	{
-// 		// Lighting preview?
-// 		IBSPLighting *pBSPLighting = pDoc->GetBSPLighting();
-// 		if (pBSPLighting)
-// 		{
-// 			pBSPLighting->Draw();
-// 		}
-// 	}
-
 	//
 	// Render the world using octree culling.
 	//
@@ -2114,6 +1107,9 @@ void CRender3D::Render( bool bRenderingOverEngine )
 	{
  		pMapWorld = pManifest->GetManifestWorld();
 	}
+
+	const bool bLit = m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW && !IsPicking() && !bRenderingOverEngine &&
+		LightPreview::Begin( pMapWorld, GetCamera(), m_pCaptureOptions != NULL );
 
 	if (g_bUseCullTree)
 	{
@@ -2138,6 +1134,9 @@ void CRender3D::Render( bool bRenderingOverEngine )
 
 	RenderTranslucentObjects();
 
+	if ( bLit )
+		LightPreview::End();
+
 	DrawInstanceStencil();
 
 	if ( pDoc->GetFoW() )
@@ -2148,9 +1147,10 @@ void CRender3D::Render( bool bRenderingOverEngine )
 	CGridNav *pGridNav = pDoc->GetGridNav();
 	if ( pGridNav && pGridNav->IsEnabled() && pGridNav->IsPreviewActive() )
 	{
-		Vector vViewForward;
-		pCamera->GetViewForward( vViewForward );
-		pGridNav->Render( this, new_vp, vViewForward );
+		Vector vViewPoint, vViewForward;
+		GetCamera()->GetViewPoint( vViewPoint );
+		GetCamera()->GetViewForward( vViewForward );
+		pGridNav->Render( this, vViewPoint, vViewForward );
 	}
 
 	m_TranslucentSortRendering = false;
@@ -2260,8 +1260,7 @@ void CRender3D::RenderBox(const Vector &Mins, const Vector &Maxs,
 			// There's no texture for a bounding box.
 			if ((eRenderModeThisPass == RENDER_MODE_TEXTURED) ||
 				(eRenderModeThisPass == RENDER_MODE_TEXTURED_SHADED) ||
-				(eRenderModeThisPass == RENDER_MODE_LIGHT_PREVIEW2) ||
-				(eRenderModeThisPass == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) ||
+				(eRenderModeThisPass == RENDER_MODE_LIGHT_PREVIEW) ||
 				(eRenderModeThisPass == RENDER_MODE_LIGHTMAP_GRID))
 			{
 				eRenderModeThisPass = RENDER_MODE_FLAT;
@@ -2297,8 +1296,7 @@ void CRender3D::RenderBox(const Vector &Mins, const Vector &Maxs,
 
 			assert( (eRenderModeThisPass != RENDER_MODE_TEXTURED) &&
 					(eRenderModeThisPass != RENDER_MODE_TEXTURED_SHADED) && 
-					(eRenderModeThisPass != RENDER_MODE_LIGHT_PREVIEW2) && 
-					(eRenderModeThisPass != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) && 
+					(eRenderModeThisPass != RENDER_MODE_LIGHT_PREVIEW) && 
 					(eRenderModeThisPass != RENDER_MODE_LIGHTMAP_GRID) ); 
 			if ((eRenderModeThisPass == RENDER_MODE_FLAT))
 			{
@@ -2370,22 +1368,7 @@ void CRender3D::RenderCone( Vector const &vBasePt, Vector const &vTipPt, float f
 	// get the angle between slices (in radians)
 	float sliceAngle = ( 2 * M_PI ) / ( float )nSlices;
 
-	//
-	// allocate ALIGNED!!!!!!! vectors for cone base
-	//
-	int size = nSlices * sizeof( Vector );
-	size += 16 + sizeof( Vector* );
-	byte *ptr = ( byte* )_alloca( size );
-	long data = ( long )ptr;
-	
-	data += 16 + sizeof( Vector* ) - 1;
-	data &= -16;
-
-	(( void** )data)[-1] = ptr;
-
-	Vector *pPts = ( Vector* )data;
-	if( !pPts )
-		return;
+	Vector *pPts = ( Vector* )_alloca( nSlices * sizeof( Vector ) );	// 16-byte aligned on x64
 
 	//
 	// calculate the cone's base points in a local space (x,y plane)
@@ -2782,6 +1765,26 @@ void CRender3D::RenderWireframeBox(const Vector &Mins, const Vector &Maxs,
 }
 
 
+bool CRender3D::ShowObjectInCapture( CMapClass *pObject ) const
+{
+	if ( m_pCaptureOptions->hideEntities )
+	{
+		for ( CMapClass *pParent = pObject; pParent; pParent = pParent->GetParent() )
+			if ( pParent->IsMapClass( MAPCLASS_TYPE( CMapEntity ) ) )
+				return false;
+	}
+
+	if ( m_pCaptureOptions->hideHelpers && dynamic_cast<CMapHelper *>( pObject ) )
+	{
+		// An FGD model helper (e.g. playerstart.mdl) is not an entity's authored prop model.
+		auto *pEntity = dynamic_cast<CMapEntity *>( pObject->GetParent() );
+		const char *pModel = pEntity && dynamic_cast<CMapStudioModel *>( pObject ) ? pEntity->GetKeyValue( "model" ) : nullptr;
+		return pModel && *pModel;
+	}
+	return true;
+}
+
+
 //-----------------------------------------------------------------------------
 // Purpose: Renders this object (and all of its children) if it is visible and
 //			has not already been rendered this frame.
@@ -2793,7 +1796,7 @@ void CRender3D::RenderMapClass(CMapClass *pMapClass)
 
 	if ((pMapClass != NULL) && (pMapClass->GetRenderFrame() != m_nFrameCount))
 	{
-		if (pMapClass->IsVisible())
+		if (pMapClass->IsVisible() && ( !m_pCaptureOptions || ShowObjectInCapture( pMapClass ) ))
 		{
 			//
 			// Render this object's culling box if it is enabled.
@@ -2807,16 +1810,11 @@ void CRender3D::RenderMapClass(CMapClass *pMapClass)
 			}
 
 			bool should_appear=true;
-			if (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW2)
+			if (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW)
 			{
 				should_appear &= pMapClass->ShouldAppearInLightingPreview();
 			}
 
-			if (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED)
-			{
-				should_appear &= pMapClass->ShouldAppearInLightingPreview();
-//				should_appear &= pMapClass->ShouldAppearInRaytracedLightingPreview();
-			}
 			
 			if ( m_bRenderingOverEngine )
 			{
@@ -2843,12 +1841,7 @@ void CRender3D::RenderMapClass(CMapClass *pMapClass)
 				}
 				else
 				{
-					if (
-						(m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW2) &&
-						(m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) )
-					{
-						AddTranslucentDeferredRendering( pMapClass );
-					}
+					AddTranslucentDeferredRendering( pMapClass );
 				}
 			}
 			//
@@ -2864,7 +1857,7 @@ void CRender3D::RenderMapClass(CMapClass *pMapClass)
 
 				pChild->GetCullBox(vecMins, vecMaxs);
 
-				if (IsBoxVisible(vecMins, vecMaxs) != VIS_NONE )
+				if (IsBoxVisible(vecMins, vecMaxs) != VIS_NONE && !IsOccluded(vecMins, vecMaxs))
 				{
 					RenderMapClass(pChild);
 				}
@@ -2925,7 +1918,7 @@ void CRender3D::RenderInstanceMapClass_r(CMapClass *pMapClass)
 
 	if ( ( pMapClass != NULL ) && ( pMapClass->GetRenderFrame() != m_nInstanceCount ) )
 	{
-		if (pMapClass->IsVisible())
+		if (pMapClass->IsVisible() && ( !m_pCaptureOptions || ShowObjectInCapture( pMapClass ) ))
 		{
 			//
 			// Render this object's culling box if it is enabled.
@@ -2939,12 +1932,9 @@ void CRender3D::RenderInstanceMapClass_r(CMapClass *pMapClass)
 			}
 
 			bool should_appear=true;
-			if (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW2)
+			if (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW)
 				should_appear &= pMapClass->ShouldAppearInLightingPreview();
 
-			if (m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED)
-				should_appear &= pMapClass->ShouldAppearInLightingPreview();
-			//				should_appear &= pMapClass->ShouldAppearInRaytracedLightingPreview();
 
 			if ( should_appear )
 			{
@@ -2958,12 +1948,7 @@ void CRender3D::RenderInstanceMapClass_r(CMapClass *pMapClass)
 				}
 				else
 				{
-					if (
-						(m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW2) &&
-						(m_eCurrentRenderMode != RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) )
-					{
-						AddTranslucentDeferredRendering( pMapClass );
-					}
+					AddTranslucentDeferredRendering( pMapClass );
 				}
 			}
 			//
@@ -3018,6 +2003,33 @@ void CRender3D::Preload(CMapClass *pParent)
 
 
 //-----------------------------------------------------------------------------
+// Purpose: Offers the brushes in view as occluders. Walks the objects rather than
+//			the culling tree, which lists a large object once per node it touches.
+//-----------------------------------------------------------------------------
+void CRender3D::GatherOccluders(CMapClass *pParent)
+{
+	const CMapObjectList *pChildren = pParent->GetChildren();
+	FOR_EACH_OBJ(*pChildren, pos)
+	{
+		CMapClass *pObject = (CUtlReference< CMapClass >)pChildren->Element(pos);
+		Vector vecMins, vecMaxs;
+		pObject->GetCullBox(vecMins, vecMaxs);
+		if (!m_Occlusion.IsOccluderSized(vecMins, vecMaxs) || IsBoxVisible(vecMins, vecMaxs) == VIS_NONE)
+			continue;
+
+		if (!pObject->IsVisible() || (m_pCaptureOptions && !ShowObjectInCapture(pObject)) ||
+			(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW && !pObject->ShouldAppearInLightingPreview()))
+			continue;
+
+		if (pObject->IsMapClass(MAPCLASS_TYPE(CMapSolid)))
+			m_Occlusion.AddSolid(static_cast<CMapSolid *>(pObject));
+		else
+			GatherOccluders(pObject);
+	}
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: Renders all objects in this node if this node is visible.
 // Input  : pNode - The node to render.
 //			bForce - If true, don't check for visibility, just render the node
@@ -3046,12 +2058,12 @@ void CRender3D::RenderNode(CCullTreeNode *pNode, bool bForce )
 				{
 					bool bForceThisChild = bForce;
 					Visibility_t eVis = VIS_NONE;
+					Vector vecMins;
+					Vector vecMaxs;
+					pChild->GetBounds(vecMins, vecMaxs);
 
 					if (!bForceThisChild)
 					{
-						Vector vecMins;
-						Vector vecMaxs;
-						pChild->GetBounds(vecMins, vecMaxs);
 						eVis = IsBoxVisible(vecMins, vecMaxs);
 						if (eVis == VIS_TOTAL)
 						{
@@ -3059,7 +2071,7 @@ void CRender3D::RenderNode(CCullTreeNode *pNode, bool bForce )
 						}
 					}
 
-					if ((bForceThisChild) || (eVis != VIS_NONE))
+					if (((bForceThisChild) || (eVis != VIS_NONE)) && !IsOccluded(vecMins, vecMaxs))
 					{
 						RenderNode(pChild, bForceThisChild);
 					}
@@ -3079,10 +2091,14 @@ void CRender3D::RenderNode(CCullTreeNode *pNode, bool bForce )
 			pObject = pNode->GetCullTreeObject(nObject);
 			Assert(pObject != NULL);
 
+			// An object is in every node it touches.
+			if (pObject->GetRenderFrame() == m_nFrameCount)
+				continue;
+
 			Vector vecMins;
 			Vector vecMaxs;
 			pObject->GetCullBox(vecMins, vecMaxs);
-			if (IsBoxVisible(vecMins, vecMaxs) != VIS_NONE)
+			if (IsBoxVisible(vecMins, vecMaxs) != VIS_NONE && !IsOccluded(vecMins, vecMaxs))
 			{
 				RenderMapClass(pObject);
 			}
@@ -3185,27 +2201,27 @@ void CRender3D::RenderTree( CMapWorld *pWorld )
 
 		if (eVis != VIS_NONE)
 		{
+			if (m_eCurrentRenderMode != RENDER_MODE_WIREFRAME && !IsPicking() && !m_bRenderingOverEngine && m_Occlusion.Begin(GetCamera()))
+			{
+				GatherOccluders(pWorld);
+				m_Occlusion.Rasterize(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW, HideToolFaces());
+				m_bOcclusion = true;
+			}
+
 			RenderNode(pTree, eVis == VIS_TOTAL);
+			m_bOcclusion = false;
+
+			// Parts of a selection show through the world.
+			const CMapObjectList *pSelection = m_pView->GetMapDoc()->GetSelection()->GetList();
+			FOR_EACH_OBJ(*pSelection, pos)
+			{
+				CMapClass *pObject = (CUtlReference< CMapClass >)pSelection->Element(pos);
+				pObject->GetCullBox(vecMins, vecMaxs);
+				if (IsBoxVisible(vecMins, vecMaxs) != VIS_NONE)
+					RenderMapClass(pObject);
+			}
 		}
 	}
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Returns whether we are in lighting preview mode or not.
-//-----------------------------------------------------------------------------
-bool CRender3D::IsInLightingPreview()
-{
-	return false; //m_bLightingPreview;
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Enables/disables lighting preview mode.
-//-----------------------------------------------------------------------------
-void CRender3D::SetInLightingPreview( bool bLightingPreview )
-{
-	m_bLightingPreview = false; //bLightingPreview;
 }
 
 
@@ -3224,8 +2240,7 @@ bool CRender3D::NeedsOverlay() const
 {
 	return (m_eCurrentRenderMode == RENDER_MODE_LIGHTMAP_GRID) ||
 		(m_eCurrentRenderMode == RENDER_MODE_TEXTURED_SHADED) ||
-		(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW2) ||
-		(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW_RAYTRACED) ||
+		(m_eCurrentRenderMode == RENDER_MODE_LIGHT_PREVIEW) ||
 		(m_eCurrentRenderMode == RENDER_MODE_TEXTURED);
 }
 

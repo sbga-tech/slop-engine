@@ -60,6 +60,11 @@ void ShadowMapScene_BuildViewMatrix( const Vector &origin, const Vector &forward
 void ShadowMapScene_BuildPerspective( float tanHalfFov, float zNear, float zFar, VMatrix &proj );
 void ShadowMapScene_BuildOrtho( float halfWidth, float halfHeight, float zNear, float zFar, VMatrix &proj );
 
+// Orthographic sun chart over [lo, hi] along travel, centered on center in the light-space plane and guard-expanded from
+// halfExtent. depth receives the chart's near, far, world units per texel and 0. Returns the chart camera's origin.
+Vector ShadowMapScene_SunChart( float lo, float hi, const Vector &center, float halfExtent, const Vector &travel,
+	const Vector &basisX, const Vector &basisY, int S, int U, VMatrix &worldToView, VMatrix &proj, VMatrix &worldToClip, float depth[4] );
+
 // Stable light-space basis for a sun travel direction (basisX/basisY orthonormal, independent of the camera).
 void ShadowMapScene_SunBasis( const Vector &travel, Vector &basisX, Vector &basisY );
 

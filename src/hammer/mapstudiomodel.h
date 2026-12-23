@@ -15,6 +15,7 @@
 #include "StudioModel.h"
 
 
+class CHelperInfo;
 class CRender2D;
 class CRender3D;
 
@@ -49,6 +50,7 @@ class CMapStudioModel : public CMapHelper
 
 		void Render2D(CRender2D *pRender);
 		void Render3D(CRender3D *pRender);
+		void DrawDepth( const matrix3x4_t &toWorld );	// for the lighting preview's shadows
 
 		void GetAngles(QAngle& pfAngles);
 		void SetAngles(QAngle& fAngles);
@@ -65,6 +67,7 @@ class CMapStudioModel : public CMapHelper
 		int SerializeMAP(std::fstream &File, BOOL bRMF);
 
 		static void SetRenderDistance(float fRenderDistance);
+		static float GetRenderDistance() { return m_fRenderDistance; }
 		static void EnableAnimation(BOOL bEnable);
 
 		bool IsVisualElement(void) { return(true); }

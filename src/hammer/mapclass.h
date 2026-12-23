@@ -33,6 +33,7 @@
 
 class Box3D;
 class CBaseTool;
+class CCullTreeNode;
 class CChunkFile;
 class GDclass;
 class CMapClass;
@@ -93,7 +94,7 @@ enum VisGroupSelection
 
 
 typedef const char * MAPCLASSTYPE;
-typedef BOOL (*ENUMMAPCHILDRENPROC)(CMapClass *, unsigned int dwParam);
+typedef BOOL (*ENUMMAPCHILDRENPROC)(CMapClass *, uintp dwParam);
 typedef CUtlReferenceVector< CMapClass > CMapObjectList;
 typedef CUtlReferenceVector< CMapClass > CMapObjectRefList;
 
@@ -294,20 +295,15 @@ public:
     
 	virtual const char* GetDescription() { return ""; }
 
-	BOOL EnumChildren(ENUMMAPCHILDRENPROC pfn, unsigned int dwParam = 0, MAPCLASSTYPE Type = NULL);
-	BOOL EnumChildrenRecurseGroupsOnly(ENUMMAPCHILDRENPROC pfn, unsigned int dwParam, MAPCLASSTYPE Type = NULL);
-	BOOL EnumChildrenAndInstances( ENUMMAPCHILDRENPROC pfn, unsigned int dwParam, MAPCLASSTYPE Type = NULL );
+	BOOL EnumChildren(ENUMMAPCHILDRENPROC pfn, uintp dwParam = 0, MAPCLASSTYPE Type = NULL);
+	BOOL EnumChildrenRecurseGroupsOnly(ENUMMAPCHILDRENPROC pfn, uintp dwParam, MAPCLASSTYPE Type = NULL);
+	BOOL EnumChildrenAndInstances( ENUMMAPCHILDRENPROC pfn, uintp dwParam, MAPCLASSTYPE Type = NULL );
 
 	BOOL IsChildOf(CMapAtom *pObject);
 
 	virtual bool ShouldAppearInLightingPreview(void)
 	{
 		return true; //false;
-	}
-
-	virtual bool ShouldAppearInRaytracedLightingPreview(void)
-	{
-		return false;
 	}
 
 	// When rendering the 3D view on top of the engine's 3D view, should this thing be rendered? (Brushes don't render).
@@ -320,6 +316,14 @@ public:
 	void SetVisible(bool bVisible);
 
 	inline bool IsVisGroupShown(void) const { return m_bVisGroupShown && m_bVisGroupAutoShown; }
+	bool IsUserVisGroupShown() const { return m_bVisGroupShown; }
+	bool IsAutoVisGroupShown() const { return m_bVisGroupAutoShown; }
+	void ResetOwnVisGroupState()
+	{
+		m_bVisGroupShown = true;
+		m_bVisGroupAutoShown = true;
+		m_VisGroups.RemoveAll();
+	}
 	void VisGroupShow(bool bShow, VisGroupSelection eVisGroup = USER);
 	bool CheckVisibility(bool bIsLoading = false);
 
@@ -407,6 +411,10 @@ protected:
 	BoundBox m_BoundingBox;			// Our bounds for brushes / entities themselves.  This size may be smaller than m_CullBox ( i.e. spheres are not included )
 	BoundBox m_Render2DBox;			// Our bounds for rendering in the 2D views.
 
+	CCullTreeNode *m_pCullTree;		// Root of the culling tree that holds us, NULL if none.
+	Vector m_vecCullTreeMins;		// The culling bounds we were filed under in that tree.
+	Vector m_vecCullTreeMaxs;
+
 	CMapObjectList m_Children;		// Each object can have many children. Children usually transform with their parents, etc.
 	CMapObjectRefList m_Dependents;	// Objects that this object should notify if it changes.
 
@@ -429,6 +437,7 @@ protected:
 
 	WCKeyValuesT<WCKVBase_Vector> *m_pEditorKeys;		// Temporary storage for keys loaded from the "editor" chunk of the VMF file, freed after loading.
 	
+	friend class CCullTreeNode;
 	friend class CTrackEntry;						// Friends with Undo/Redo system so that parentage can be changed.
 	friend void FixHiddenObject(MapError *pError);	// So that the Check for Problems dialog can fix visgroups problems.
 

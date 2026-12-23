@@ -26,7 +26,8 @@
 // _006: loading-owner graphics pipeline precompile.
 // _007: per-frame GPU timestamp query.
 // _008: static-prop lighting origins (per-draw cubemap/ambient-cube state, outside the lighting ABI).
-#define SHADERAPIDX12_INTERFACE_VERSION "ShaderAPIDX12_008"
+// _009: HasPendingPipelines.
+#define SHADERAPIDX12_INTERFACE_VERSION "ShaderAPIDX12_009"
 
 static constexpr int SHADERAPIDX12_GPU_TIMING_MAX_EVENTS = 16;
 static constexpr int SHADERAPIDX12_GPU_TIMING_NAME_LENGTH = 64;
@@ -193,5 +194,8 @@ public:
 	virtual int RayReconstructionStatus() = 0;
 	// Asks the backend to evaluate upscaler support on its next frame.
 	virtual void RequestUpscaleProbe() = 0;
+	// True while a pipeline some draw needed is still compiling; that draw used a fallback or was dropped. Hosts that
+	// draw on demand (Hammer) redraw until this clears. Waits for the submitted draws; call with the material system locked.
+	virtual bool HasPendingPipelines() = 0;
 };
 #endif // ISHADERAPIDX12_H

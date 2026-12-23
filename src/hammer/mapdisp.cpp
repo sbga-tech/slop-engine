@@ -1935,8 +1935,7 @@ void CMapDisp::CalcColor( CRender3D *pRender, bool bIsSelected,
 	{
 		case RENDER_MODE_TEXTURED:
 		case RENDER_MODE_TEXTURED_SHADED:
-		case RENDER_MODE_LIGHT_PREVIEW2:
-		case RENDER_MODE_LIGHT_PREVIEW_RAYTRACED:
+		case RENDER_MODE_LIGHT_PREVIEW:
 		{
 			break;
 		}
@@ -2022,18 +2021,6 @@ void CMapDisp::Render2D(CRender2D *pRender, bool bIsSelected, SelectionState_t f
 	pRender->PopRenderMode();
 }
 
-void CMapDisp::AddShadowingTriangles( CUtlVector<Vector> &tri_list )
-{
-	// add lighting preview triangles
-	CoreDispVert_t *pVert = m_CoreDispInfo.GetDispVertList();
-	unsigned short *pIndex = m_CoreDispInfo.GetRenderIndexList();
-	int numIndices = m_CoreDispInfo.GetRenderIndexCount();
-	for ( int i = 0; i < numIndices; i += 3 )
-	{
-		for( int v = 0; v < 3; v++ )
-			tri_list.AddToTail( pVert[pIndex[i+v]].m_Vert );
-	}
-}
 
 //-----------------------------------------------------------------------------
 // NOTE: most of the rendering mode is set in the parent face render call!!!

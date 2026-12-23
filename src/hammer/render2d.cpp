@@ -106,6 +106,13 @@ void CRender2D::DrawBox( const Vector &vMins, const Vector &vMaxs, bool bFill)
 	Vector points[8];
 	PointsFromBox( vMins, vMaxs, points );
 
+	if ( IsBatching() && !m_bIsClientSpace )
+	{
+		const Vector outline[] = { points[0], points[4], points[6], points[7], points[3], points[1] };
+		BatchLineLoop( ARRAYSIZE( outline ), outline );
+		return;
+	}
+
 	meshBuilder.Begin( m_pMesh, MATERIAL_LINE_LOOP, 6 );
 
 	meshBuilder.Position3fv( &points[0].x );

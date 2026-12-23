@@ -381,7 +381,7 @@ CON_COMMAND( foundry_spawn_visgroup, "Spawn all the entities in the specified vi
 	// Now find all objects.
 	CVisGroupEntList theList;
 	theList.m_pGroup = pVisGroup;
-	pDoc->GetMapWorld()->EnumChildren( (ENUMMAPCHILDRENPROC)FindEntitiesInVisGroupCallback, (DWORD)&theList, MAPCLASS_TYPE(CMapEntity) );
+	pDoc->GetMapWorld()->EnumChildren( (ENUMMAPCHILDRENPROC)FindEntitiesInVisGroupCallback, (uintp)&theList, MAPCLASS_TYPE(CMapEntity) );
 
 	// Recreate them all.
 	g_pFoundryTool->RespawnEntitiesWithEdits( theList.m_Entities.Base(), theList.m_Entities.Count() );

@@ -11,30 +11,8 @@
 #endif
 
 #include "igamesystem.h"
-#include "mathlib/vector.h"
+#include "map_light.h"
 #include "tier1/utlvector.h"
-
-struct DeferredLight_t
-{
-	Vector origin;
-	QAngle angles;
-	Vector color;		// linear 0..1
-	float intensity;	// radiance = color * intensity
-	float radius;
-	float innerCone;	// degrees, half-angle (spot)
-	float outerCone;	// degrees, half-angle (spot)
-	bool spot;
-	bool shadow;
-	bool volumetric;
-	char cookie[MAX_PATH];	// Projected instead of also emitting an untextured spot.
-	bool directional;
-	bool omit, primarySun;
-	float runtimeRadius;
-	Vector attenuation;		// Constant, linear and quadratic.
-	float exponent;
-	float startFade, endFade, capDist;
-	int id;				// unique per map, assigned by the manager
-};
 
 class CDeferredLightManager : public CAutoGameSystemPerFrame
 {

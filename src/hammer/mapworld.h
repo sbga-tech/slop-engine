@@ -128,6 +128,7 @@ class CMapWorld : public CMapClass, public CEditGameClass
 		//
 		inline int FaceID_GetNext(void);
 		inline void FaceID_SetNext(int nNextFaceID);
+		int FaceID_PeekNext(void) const { return m_nNextFaceID; }
 		CMapFace *FaceID_FaceForID(int nFaceID);
 		void FaceID_StringToFaceIDLists(CMapFaceIDList *pFullFaceList, CMapFaceIDList *pPartialFaceList, const char *pszValue);
 		void FaceID_StringToFaceLists(CMapFaceList *pFullFaceList, CMapFaceList *pPartialFaceList, const char *pszValue);

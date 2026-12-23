@@ -52,6 +52,7 @@ typedef enum
 	ErrorIllegallyHiddenObject,
 	ErrorKillInputRaceCondition,
 	ErrorOverlayFaceList,
+	ErrorMultipleSuns,
 } MapErrorType;
 
 // ********
@@ -84,7 +85,8 @@ struct
 	{IDS_HIDDEN_CHILD_OF_ENTITY,		IDS_HIDDEN_CHILD_OF_ENTITY_DESC},
 	{IDS_HIDDEN_ILLEGALLY,				IDS_HIDDEN_ILLEGALLY_DESC},
 	{IDS_KILL_INPUT_RACE_CONDITION,		IDS_KILL_INPUT_RACE_CONDITION_DESC},
-	{IDS_BAD_OVERLAY,					IDS_DAB_OVERLAY_DESC}
+	{IDS_BAD_OVERLAY,					IDS_DAB_OVERLAY_DESC},
+	{IDS_MULTIPLE_SUNS,					IDS_MULTIPLE_SUNS_DESC}
 };
 
 
@@ -101,7 +103,7 @@ struct MapError
 {
 	CMapClass *pObjects[3];
 	MapErrorType Type;
-	DWORD dwExtra;
+	uintp dwExtra;
 	FIXCODE Fix;
 };
 
@@ -384,6 +386,7 @@ void CMapCheckDlg::Fix(MapError *pError, UpdateBox &ub)
 			break;
 		}
 		case ErrorEmptyEntity:
+		case ErrorMultipleSuns:
 		{
 			FixEmptyEntity(pError);
 			break;
@@ -620,7 +623,7 @@ static void AddErrorToListBox(CListBox *pList, MapError *pError)
 //			dwExtra - 
 //			... - 
 //-----------------------------------------------------------------------------
-static void AddError(CListBox *pList, MapErrorType Type, DWORD dwExtra, ...)
+static void AddError(CListBox *pList, MapErrorType Type, uintp dwExtra, ...)
 {
 	MapError *pError = new MapError;
 	memset(pError, 0, sizeof(MapError));
@@ -663,6 +666,7 @@ static void AddError(CListBox *pList, MapErrorType Type, DWORD dwExtra, ...)
 		case ErrorHiddenChildOfEntity:
 		case ErrorIllegallyHiddenObject:
 		case ErrorOverlayFaceList:
+		case ErrorMultipleSuns:
 		{
 			pError->pObjects[0] = va_arg(vl, CMapClass *);
 			break;
@@ -671,7 +675,7 @@ static void AddError(CListBox *pList, MapErrorType Type, DWORD dwExtra, ...)
 		case ErrorKillInputRaceCondition:
 		{
 			pError->pObjects[0] = va_arg(vl, CMapClass *);
-			pError->dwExtra = (DWORD)va_arg(vl, CEntityConnection *);
+			pError->dwExtra = (uintp)va_arg(vl, CEntityConnection *);
 			break;
 		}
 	}
@@ -701,6 +705,7 @@ static void AddError(CListBox *pList, MapErrorType Type, DWORD dwExtra, ...)
 		case ErrorIllegallyHiddenObject:
 		case ErrorKillInputRaceCondition:
 		case ErrorOverlayFaceList:
+		case ErrorMultipleSuns:
 		{
 			pError->Fix = NeedsFix;
 			break;
@@ -719,7 +724,7 @@ static void AddError(CListBox *pList, MapErrorType Type, DWORD dwExtra, ...)
 //			DWORD - 
 // Output : 
 //-----------------------------------------------------------------------------
-static BOOL FindPlayer(CMapEntity *pObject, DWORD)
+static BOOL FindPlayer(CMapEntity *pObject, uintp)
 {
 	if ( !IsCheckVisible( pObject ) )
 		return TRUE;
@@ -788,7 +793,7 @@ static BOOL _CheckMixedFaces(CMapSolid *pSolid, CListBox *pList)
 
 static void CheckMixedFaces(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckMixedFaces, (DWORD)pList, MAPCLASS_TYPE(CMapSolid));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckMixedFaces, (uintp)pList, MAPCLASS_TYPE(CMapSolid));
 }
 
 
@@ -839,7 +844,7 @@ static void CheckDuplicateNodeIDs(CListBox *pList, CMapWorld *pWorld)
 		{
 			if (FindDuplicateNodeID(pEntity, pWorld))
 			{
-				AddError(pList, ErrorDuplicateNodeIDs, (DWORD)pWorld, pEntity);
+				AddError(pList, ErrorDuplicateNodeIDs, (uintp)pWorld, pEntity);
 			}
 		}
 		
@@ -906,7 +911,7 @@ static BOOL _CheckDuplicatePlanes(CMapSolid *pSolid, CListBox *pList)
 
 static void CheckDuplicatePlanes(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckDuplicatePlanes, (DWORD)pList, MAPCLASS_TYPE(CMapSolid));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckDuplicatePlanes, (uintp)pList, MAPCLASS_TYPE(CMapSolid));
 }
 
 
@@ -960,12 +965,12 @@ static void CheckDuplicateFaceIDs(CListBox *pList, CMapWorld *pWorld)
 	Lists.All.SetGrowSize(128);
 	Lists.Duplicates.SetGrowSize(128);
 
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckDuplicateFaceIDs, (DWORD)&Lists, MAPCLASS_TYPE(CMapSolid));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckDuplicateFaceIDs, (uintp)&Lists, MAPCLASS_TYPE(CMapSolid));
 
 	for (int i = 0; i < Lists.Duplicates.Count(); i++)
 	{
 		CMapFace *pFace = Lists.Duplicates.Element(i);
-		AddError(pList, ErrorDuplicateFaceIDs, (DWORD)pFace, (CMapSolid *)pFace->GetParent());
+		AddError(pList, ErrorDuplicateFaceIDs, (uintp)pFace, (CMapSolid *)pFace->GetParent());
 	}
 }
 
@@ -996,7 +1001,7 @@ static void CheckValidTarget(CMapEntity *pEntity, const char *pFieldName, const 
 	if (!bFound)
 	{
 		// No dice, flag it as an error.
-		AddError(pList, ErrorMissingTarget, (DWORD)pFieldName, pEntity);
+		AddError(pList, ErrorMissingTarget, (uintp)pFieldName, pEntity);
 	}
 }
 
@@ -1040,7 +1045,7 @@ static BOOL _CheckMissingTargets(CMapEntity *pEntity, CListBox *pList)
 
 static void CheckMissingTargets(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckMissingTargets, (DWORD)pList, MAPCLASS_TYPE(CMapEntity));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckMissingTargets, (uintp)pList, MAPCLASS_TYPE(CMapEntity));
 }
 
 
@@ -1082,7 +1087,7 @@ static BOOL _CheckSolidIntegrity(CMapSolid *pSolid, CListBox *pList)
 
 static void CheckSolidIntegrity(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckSolidIntegrity, (DWORD)pList, MAPCLASS_TYPE(CMapSolid));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckSolidIntegrity, (uintp)pList, MAPCLASS_TYPE(CMapSolid));
 }
 
 
@@ -1121,7 +1126,7 @@ static void CheckSolidContents(CListBox *pList, CMapWorld *pWorld)
 {
 	if (CMapDoc::GetActiveMapDoc() && CMapDoc::GetActiveMapDoc()->GetGame() && CMapDoc::GetActiveMapDoc()->GetGame()->mapformat == mfQuake2)
 	{
-		pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckSolidContents, (DWORD)pList, MAPCLASS_TYPE(CMapSolid));
+		pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckSolidContents, (uintp)pList, MAPCLASS_TYPE(CMapSolid));
 	}
 }
 
@@ -1146,7 +1151,7 @@ static BOOL _CheckInvalidTextures(CMapSolid *pSolid, CListBox *pList)
 		IEditorTexture *pTex = pFace->GetTexture();
 		if (pTex->IsDummy())
 		{
-			AddError(pList, ErrorInvalidTexture, (DWORD)pFace->texture.texture, pSolid);
+			AddError(pList, ErrorInvalidTexture, (uintp)pFace->texture.texture, pSolid);
 			return TRUE;
 		}
 
@@ -1163,7 +1168,7 @@ static BOOL _CheckInvalidTextures(CMapSolid *pSolid, CListBox *pList)
 
 static void CheckInvalidTextures(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckInvalidTextures, (DWORD)pList, MAPCLASS_TYPE(CMapSolid));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckInvalidTextures, (uintp)pList, MAPCLASS_TYPE(CMapSolid));
 }
 
 
@@ -1189,7 +1194,7 @@ static BOOL _CheckUnusedKeyvalues(CMapEntity *pEntity, CListBox *pList)
 	{
 		if (pClass->VarForName(pEntity->GetKey(i)) == NULL)
 		{
-			AddError(pList, ErrorUnusedKeyvalues, (DWORD)pEntity->GetKey(i), pEntity);
+			AddError(pList, ErrorUnusedKeyvalues, (uintp)pEntity->GetKey(i), pEntity);
 			return(TRUE);
 		}
 	}
@@ -1200,7 +1205,7 @@ static BOOL _CheckUnusedKeyvalues(CMapEntity *pEntity, CListBox *pList)
 
 static void CheckUnusedKeyvalues(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckUnusedKeyvalues, (DWORD)pList, MAPCLASS_TYPE(CMapEntity));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckUnusedKeyvalues, (uintp)pList, MAPCLASS_TYPE(CMapEntity));
 }
 
 
@@ -1217,16 +1222,32 @@ static BOOL _CheckEmptyEntities(CMapEntity *pEntity, CListBox *pList)
 
 	if(!pEntity->IsPlaceholder() && !pEntity->GetChildCount())
 	{
-		AddError(pList, ErrorEmptyEntity, (DWORD)pEntity->GetClassName(), pEntity);
+		AddError(pList, ErrorEmptyEntity, (uintp)pEntity->GetClassName(), pEntity);
 	}
 	
 	return(TRUE);
 }
 
 
+// The compile tools use the first light_environment and ignore the others.
+static void CheckMultipleSuns( CListBox *pList, CMapWorld *pWorld )
+{
+	bool bFound = false;
+	FOR_EACH_OBJ( *pWorld->EntityList_GetList(), i )
+	{
+		CMapEntity *pEntity = pWorld->EntityList_GetEntity( i );
+		if ( !pEntity->IsClass( "light_environment" ) )
+			continue;
+		if ( bFound && IsCheckVisible( pEntity ) )
+			AddError( pList, ErrorMultipleSuns, 0, pEntity );
+		bFound = true;
+	}
+}
+
+
 static void CheckEmptyEntities(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckEmptyEntities, (DWORD)pList, MAPCLASS_TYPE(CMapEntity));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckEmptyEntities, (uintp)pList, MAPCLASS_TYPE(CMapEntity));
 }
 
 
@@ -1243,7 +1264,7 @@ static BOOL _CheckBadConnections(CMapEntity *pEntity, CListBox *pList)
 
 	if (CEntityConnection::ValidateOutputConnections(pEntity, (Options.general.bCheckVisibleMapErrors == TRUE)) == CONNECTION_BAD)
 	{
-		AddError(pList, ErrorBadConnections, (DWORD)pEntity->GetClassName(), pEntity);
+		AddError(pList, ErrorBadConnections, (uintp)pEntity->GetClassName(), pEntity);
 	}
 
 	// TODO: Check for a "Kill" input with the same output, target, and delay as another input. This
@@ -1263,7 +1284,7 @@ static BOOL _CheckBadConnections(CMapEntity *pEntity, CListBox *pList)
 
 static void CheckBadConnections(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckBadConnections, (DWORD)pList, MAPCLASS_TYPE(CMapEntity));
+	pWorld->EnumChildren((ENUMMAPCHILDRENPROC)_CheckBadConnections, (uintp)pList, MAPCLASS_TYPE(CMapEntity));
 }
 
 
@@ -1356,7 +1377,7 @@ static BOOL _CheckVisGroups(CMapClass *pObject, CListBox *pList)
 
 static void CheckVisGroups(CListBox *pList, CMapWorld *pWorld)
 {
-	pWorld->EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)_CheckVisGroups, (DWORD)pList);
+	pWorld->EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)_CheckVisGroups, (uintp)pList);
 }
 
 //-----------------------------------------------------------------------------
@@ -1392,7 +1413,7 @@ static BOOL _CheckOverlayFaceList( CMapEntity *pEntity, CListBox *pList )
 //-----------------------------------------------------------------------------
 static void CheckOverlayFaceList( CListBox *pList, CMapWorld *pWorld )
 {
-	pWorld->EnumChildren( ( ENUMMAPCHILDRENPROC )_CheckOverlayFaceList, ( DWORD )pList, MAPCLASS_TYPE( CMapEntity ));
+	pWorld->EnumChildren( ( ENUMMAPCHILDRENPROC )_CheckOverlayFaceList, (uintp)pList, MAPCLASS_TYPE( CMapEntity ));
 }
 
 //
@@ -1734,6 +1755,7 @@ bool CMapCheckDlg::DoCheck(void)
 	CheckVisGroups(&m_Errors, pWorld);
 
 	CheckOverlayFaceList(&m_Errors, pWorld);
+	CheckMultipleSuns(&m_Errors, pWorld);
 
 	if (!m_Errors.GetCount())
 	{

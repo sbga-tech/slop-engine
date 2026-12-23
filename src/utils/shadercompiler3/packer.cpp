@@ -574,9 +574,11 @@ void validateHighresResources(ID3D12ShaderReflection *reflection, const D3D12_SH
 		if (!valid || (seen & (1u << slot))) throw std::runtime_error("Highres resource contract mismatch: " + std::string(b.Name));
 		seen |= 1u << slot;
 	}
-	// RGB-only variants can drop the four sun views; sun-only variants can drop t3.
+	// RGB-only variants can drop the four sun views; sun-only variants can drop t3. A variant without a colour output
+	// lights nothing, so the compiler drops whatever its alpha test does not read.
 	const unsigned mask = seen | (1u << 3);
-	if (seen && mask != 0x7fffu && mask != 0x70ffu) throw std::runtime_error("Incomplete highres resource contract: " + shader.logical);
+	if (seen && shader.rtvMask != 0 && mask != 0x7fffu && mask != 0x70ffu)
+		throw std::runtime_error("Incomplete highres resource contract: " + shader.logical);
 }
 bool pbrSpotGpuType(ID3D12ShaderReflection *reflection, const D3D12_SHADER_INPUT_BIND_DESC &binding) {
 	D3D12_SHADER_TYPE_DESC type{};

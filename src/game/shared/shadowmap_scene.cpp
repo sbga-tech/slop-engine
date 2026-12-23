@@ -1,5 +1,4 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
-#include "cbase.h"
 #include "shadowmap_scene.h"
 #include "mathlib/mathlib.h"
 #include "tier0/memdbgon.h"
@@ -55,6 +54,21 @@ void ShadowMapScene_SunBasis( const Vector &travel, Vector &x, Vector &y )
 	Vector up = fabsf(f.z) < 0.99f ? Vector(0,0,1) : Vector(0,1,0);
 	CrossProduct( f, up, x ); VectorNormalize( x );
 	CrossProduct( x, f, y ); VectorNormalize( y );
+}
+
+Vector ShadowMapScene_SunChart( float lo, float hi, const Vector &center, float halfExtent, const Vector &travel,
+	const Vector &basisX, const Vector &basisY, int S, int U, VMatrix &view, VMatrix &proj, VMatrix &clip, float depth[4] )
+{
+	const Vector origin = center + travel * ( lo - 1 - DotProduct( center, travel ) );
+	depth[0] = 0.1f;
+	depth[1] = MAX( 1.1f, hi - lo + 2 );
+	depth[2] = 2 * halfExtent / U;
+	depth[3] = 0;
+	const float rendered = ShadowMapScene_RenderedOrthoHalfExtent( halfExtent, S, U );
+	ShadowMapScene_BuildViewMatrix( origin, travel, basisY, view );
+	ShadowMapScene_BuildOrtho( rendered, rendered, depth[0], depth[1], proj );
+	MatrixMultiply( proj, view, clip );
+	return origin;
 }
 
 float ShadowMapScene_LocalFar( const dworldlight_t &light, const Vector &mins, const Vector &maxs )

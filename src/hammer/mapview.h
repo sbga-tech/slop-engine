@@ -45,8 +45,7 @@ enum DrawType_t
 
 	VIEW_LOGICAL,
 
-	VIEW3D_LIGHTING_PREVIEW2,
-	VIEW3D_LIGHTING_PREVIEW_RAYTRACED,
+	VIEW3D_LIGHTING_PREVIEW,
 	// Must be last!
 	VIEW_TYPE_LAST
 };
@@ -74,6 +73,7 @@ public:
 	virtual void ProcessInput() = 0; // do input update
 	virtual void RenderView() = 0;	// render view NOW, called usually by framework
 	virtual void UpdateView( int nFlags ); // something changed, render this view with the next frame
+	static bool RendererIsSettling(); // the last frame lacks pipelines or textures the renderer is still preparing
 	virtual bool ShouldRender(); // let view decide if it wants to render or not
 		
 	virtual CWnd	*GetViewWnd() = 0;
@@ -106,7 +106,7 @@ public:
 	CCamera			*m_pCamera;			// Defines the camera position and settings for this view.
 	CToolManager	*m_pToolManager;	// tool manager for this view
 	int				m_nRenderedFrames;
-	int m_nLastRaytracedBitmapRenderTimeStamp;
+	int				m_nSettleFrames;	// Redraws left after the last change, see ShouldRender.
 
 };
 

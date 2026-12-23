@@ -41,7 +41,6 @@
 #include "materialsystem/IMaterialSystem.h"
 #include "materialsystem/MaterialSystem_Config.h"
 #include "soundbrowser.h"
-#include "lprvwindow.h"
 #include "toolframework/ienginetool.h"
 #include "toolutils/enginetools_int.h"
 #include "foundrytool.h"
@@ -227,8 +226,6 @@ CMainFrame::CMainFrame(void)
 	m_pFaceEditSheet = NULL;
 	m_bMinimized = false;
 	m_pSearchReplaceDlg = NULL;
-	m_pLightingPreviewOutputWindow = NULL;
-	m_bLightingPreviewOutputWindowShowing = false;
 }
 
 
@@ -241,7 +238,6 @@ CMainFrame::~CMainFrame(void)
 	delete pTextureBrowser;
 	delete m_pFaceEditSheet;
 	delete m_pSearchReplaceDlg;
-	delete m_pLightingPreviewOutputWindow;
 	delete m_pModelBrowser;
 	
 	g_pMainWnd = NULL;
@@ -446,8 +442,6 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	m_pFaceEditSheet->Setup();
 	m_pFaceEditSheet->Create( this );
 	m_pFaceEditSheet->SetVisibility( false );
-
-	m_pLightingPreviewOutputWindow = NULL;
 
 
 	//
@@ -1014,7 +1008,7 @@ void CMainFrame::OnPaint(void)
 //			sets the timer.  This is now also called for the autosave timer.
 // Input  : nIDEvent - 
 //-----------------------------------------------------------------------------
-void CMainFrame::OnTimer(UINT nIDEvent) 
+void CMainFrame::OnTimer(UINT_PTR nIDEvent) 
 {
 	if (!::IsWindow(m_hWnd))
 	{
@@ -1409,14 +1403,6 @@ void CMainFrame::GlobalNotify(int nCode)
 			break;
 		}
 
-		//
-		// Lighting preview window closed
-		//
-		case LPRV_WINDOWCLOSED:
-		{
-			m_bLightingPreviewOutputWindowShowing = false;
-			break;
-		}
 	}
 }
 

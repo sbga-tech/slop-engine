@@ -4220,6 +4220,15 @@ void CShaderDeviceDX12::SetView( void *hWnd )
 				m_pCurrentView = pView;
 				PublishDisplay();
 			}
+			// An editor window draws once per change, so its frame must start at the window's size: Present resizes
+			// too, but that recreates the scene targets and drops what was drawn.
+			if ( m_bWindowed )
+			{
+				RECT rect{};
+				GetClientRect( pView->hwnd, &rect );
+				if ( !ResizeView( *pView, rect.right - rect.left, rect.bottom - rect.top ) )
+					return;
+			}
 			m_nWidth = pView->width;
 			m_nHeight = pView->height;
 			return;

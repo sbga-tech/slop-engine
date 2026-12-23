@@ -146,6 +146,7 @@ void CMapWorld::Init()
 
 	SetClass("worldspawn");
 	m_pCullTree = NULL;
+	m_pOwningDocument = NULL;
 
 	m_nNextFaceID = 1;			// Face IDs start at 1. An ID of 0 means no ID.
 
@@ -216,7 +217,7 @@ void CMapWorld::AddChild(CMapClass *pChild)
 	//
 	if (m_pCullTree != NULL)
 	{
-		m_pCullTree->AddCullTreeObjectRecurse(pChild);
+		m_pCullTree->UpdateCullTreeObjectRecurse(pChild);
 	}
 }
 
@@ -607,8 +608,8 @@ void CMapWorld::UpdateChild(CMapClass *pChild)
 void CMapWorld::GetUsedTextures(CUsedTextureList &List)
 {
 	List.RemoveAll();
-	EnumChildren((ENUMMAPCHILDRENPROC)AddUsedTextures, (DWORD)&List, MAPCLASS_TYPE(CMapSolid));
-	EnumChildren((ENUMMAPCHILDRENPROC)AddOverlayTextures, (DWORD)&List, MAPCLASS_TYPE(CMapOverlay));
+	EnumChildren((ENUMMAPCHILDRENPROC)AddUsedTextures, (uintp)&List, MAPCLASS_TYPE(CMapSolid));
+	EnumChildren((ENUMMAPCHILDRENPROC)AddOverlayTextures, (uintp)&List, MAPCLASS_TYPE(CMapOverlay));
 }
 
 
@@ -830,7 +831,7 @@ void CMapWorld::CullTree_Build(void)
 	FOR_EACH_OBJ( m_Children, pos )
 	{
 		CMapClass *pObject = m_Children.Element(pos);
-		m_pCullTree->AddCullTreeObject(pObject);
+		m_pCullTree->InsertCullTreeObject(pObject);
 	}
 
 	//
@@ -1099,7 +1100,7 @@ ChunkFileResult_t CMapWorld::SaveSolids(CChunkFile *pFile, CSaveInfo *pSaveInfo,
 	PresaveWorld();
 
 	SaveLists_t SaveLists;
-	EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)BuildSaveListsCallback, (DWORD)&SaveLists);
+	EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)BuildSaveListsCallback, (uintp)&SaveLists);
 
 	return SaveObjectListVMF(pFile, pSaveInfo, &SaveLists.Solids, saveFlags);
 }
@@ -1150,7 +1151,7 @@ ChunkFileResult_t CMapWorld::SaveVMF(CChunkFile *pFile, CSaveInfo *pSaveInfo, in
 	// Sort the world objects into lists for saving into different chunks.
 	//
 	SaveLists_t SaveLists;
-	EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)BuildSaveListsCallback, (DWORD)&SaveLists);
+	EnumChildrenRecurseGroupsOnly((ENUMMAPCHILDRENPROC)BuildSaveListsCallback, (uintp)&SaveLists);
 
 	// IMPORTANT:
 	// Because UtlReferenceVectors don't preserve order, sort the lists by object ID so that the save

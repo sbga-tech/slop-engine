@@ -539,7 +539,7 @@ bool CGameConfigManager::AddDefaultConfig( const defaultConfigInfo_t &info, KeyV
 	Q_snprintf( szPath, sizeof( szPath ), "%s\\vvis.exe", GetBaseDirectory() );
 	hammerBlock->SetString( "Vis", szPath );
 
-	Q_snprintf( szPath, sizeof( szPath ), "%s\\vrad.exe", GetBaseDirectory() );
+	Q_snprintf( szPath, sizeof( szPath ), "%s\\vrad_restir.exe", GetBaseDirectory() );
 	hammerBlock->SetString( "Light", szPath );
 
 	// Get our insertion point

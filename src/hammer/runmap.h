@@ -19,7 +19,6 @@ public:
 	CString	m_strQuakeParms;
 	int		m_iLight;
 	int		m_iQBSP;
-	BOOL	m_bHDRLight;
 	BOOL	m_bWaitForKeypress;
 
 	//}}AFX_DATA

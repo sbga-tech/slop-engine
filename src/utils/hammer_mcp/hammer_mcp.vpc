@@ -1,0 +1,29 @@
+//-----------------------------------------------------------------------------
+//	HAMMER_MCP.VPC
+//
+//	Project Script
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR		"..\.."
+$Macro OUTBINDIR	"$SRCDIR\..\game\bin\x64"
+
+$Include "$SRCDIR\vpc_scripts\source_exe_con_win32_base.vpc"
+
+$Configuration
+{
+	$Compiler
+	{
+		$AdditionalIncludeDirectories		"$BASE;$SRCDIR;$SRCDIR\thirdparty"
+		$AdditionalOptions					"$BASE /EHsc /std:c++17"
+	}
+}
+
+$Project "hammer_mcp"
+{
+	$Folder	"Source Files"
+	{
+		-$File	"$SRCDIR\public\tier0\memoverride.cpp"
+		$File	"hammer_mcp.cpp"
+		$File	"$SRCDIR\hammer\mcp\instances.h"
+	}
+}

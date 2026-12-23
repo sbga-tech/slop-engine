@@ -75,7 +75,6 @@ protected:
 	afx_msg void OnView3dTextured();
 	afx_msg void OnView3dTexturedShaded();
 	afx_msg void OnView3dLightingPreview();
-	afx_msg void OnView3dLightingPreviewRayTraced();
 	afx_msg void OnView3dLightmapGrid();
 	afx_msg void OnView3dWireframe();
 	afx_msg void OnView3dSmooth(void);

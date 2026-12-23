@@ -13,7 +13,7 @@ $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories		".;$BASE;$SRCDIR\common\shaderdll,$SRCDIR\common\iostream;$SRCDIR\dx9sdk\include;$SRCDIR\engine;$SRCDIR\game\shared;$SRCDIR\utils\common;$SRCDIR\public\wintab\include"
+		$AdditionalIncludeDirectories		".;$BASE;$SRCDIR\engine;$SRCDIR\game\shared;$SRCDIR\utils\common;$SRCDIR\public\wintab\include"
 		$PreprocessorDefinitions			"$BASE;VALVE;PROTECTED_THINGS_DISABLE;VERSION_SAFE_STEAM_API_INTERFACES;NO_WARN_MBCS_MFC_DEPRECATION"
 		$Create/UsePrecompiledHeader		"Use Precompiled Header (/Yu)"
 		$AdditionalOptions					"/EHa /MP"
@@ -21,23 +21,7 @@ $Configuration
 
 	$Linker
 	{
-		$AdditionalDependencies				"$BASE winmm.lib rpcrt4.lib psapi.lib $SRCDIR\public\wintab\lib\i386\wntab32x.lib"
-	}
-}
-
-$Configuration	"Debug"
-{
-	$Compiler
-	{
-		$PrecompiledHeaderFile				"Hammer___Win32_Debug/hammer.pch"
-	}
-}
-
-$Configuration	"Release"
-{
-	$Compiler
-	{
-		$PrecompiledHeaderFile				"Hammer___Win32_Release/hammer.pch"
+		$AdditionalDependencies				"$BASE winmm.lib rpcrt4.lib psapi.lib"
 	}
 }
 
@@ -85,6 +69,10 @@ $Project "hammer_dll"
 				"$SRCDIR\public\rope_physics.cpp"					\
 				"saveinfo.cpp"										\
 				"$SRCDIR\public\simple_physics.cpp"					\
+				"$SRCDIR\game\shared\light_cull_dx12.cpp"			\
+				"$SRCDIR\game\shared\map_light.cpp"				\
+				"$SRCDIR\game\shared\shadowmap_scene.cpp"			\
+				"$SRCDIR\game\shared\shadowmaps_csm_dx12.cpp"		\
 				"$SRCDIR\public\studio.cpp"							\
 				"$SRCDIR\public\vgui_controls\vgui_controls.cpp"	\
 				"viewersettings.cpp"
@@ -109,10 +97,6 @@ $Project "hammer_dll"
 		$File	"boundbox.h"
 		$File	"brushops.cpp"
 		$File	"brushops.h"
-		$File	"bsplighting.cpp"
-		$File	"bsplighting.h"
-		$File	"bsplightingthread.cpp"
-		$File	"bsplightingthread.h"
 		$File	"$SRCDIR\public\builddisp.h"
 		$File	"camera.h"
 		$File	"childfrm.cpp"
@@ -183,7 +167,6 @@ $Project "hammer_dll"
 		$File	"helperfactory.cpp"
 		$File	"history.cpp"
 		$File	"history.h"
-		$File	"ibsplighting.h"
 		$File	"iconcombobox.cpp"
 		$File	"iconcombobox.h"
 		$File	"$SRCDIR\public\interpolatortypes.cpp"
@@ -204,13 +187,13 @@ $Project "hammer_dll"
 		$File	"listboxex.h"
 		$File	"loadsave_map.cpp"
 		$File	"loadsave_rmf.cpp"
-		$File	"lpreview_thread.cpp"
-		$File	"lprvwindow.cpp"
 		$File	"mainfrm.cpp"
 		$File	"mainfrm.h"
 		$File	"makeprefablibrary.cpp"
 		$File	"manifest.cpp"
 		$File	"manifest.h"
+		$File	"lightpreview.cpp"
+		$File	"lightpreview.h"
 		$File	"manifestdialog.cpp"
 		$File	"manifestdialog.h"
 		$File	"mapdefs.h"
@@ -279,6 +262,8 @@ $Project "hammer_dll"
 		$File	"Render.cpp"
 		$File	"render2d.cpp"
 		$File	"render2d.h"
+		$File	"occlusion.cpp"
+		$File	"occlusion.h"
 		$File	"render3dms.cpp"
 		$File	"render3dms.h"
 		$File	"RenderUtils.cpp"
@@ -717,12 +702,9 @@ $Project "hammer_dll"
 		$File	"FilteredComboBox.h"
 		$File	"hammerbar.h"
 		$File	"helperfactory.h"
-		$File	"ibsplightingthread.h"
 		$File	"$SRCDIR\public\IHammer.h"
 		$File	"$SRCDIR\public\tier1\interface.h"
 		$File	"$SRCDIR\utils\common\instancing_helper.h"
-		$File	"lpreview_thread.h"
-		$File	"lprvwindow.h"
 		$File	"MapHelper.h"
 		$File	"mapsprite.h"
 		$File	"$SRCDIR\public\mathlib\mathlib.h"
@@ -752,28 +734,124 @@ $Project "hammer_dll"
 		$File	"$SRCDIR\public\worldsize.h"
 	}
 
+	$Folder	"Masked Occlusion Culling"
+	{
+		// Linked first: without /Zl these would name the C runtime before MFC does, which then lacks its DllMain.
+		$File	"$SRCDIR\thirdparty\masked_occlusion_culling\MaskedOcclusionCulling.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader		"Not Using Precompiled Headers"
+					$AdditionalOptions					"$BASE /Zl"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\masked_occlusion_culling\MaskedOcclusionCullingAVX2.cpp" \
+				"$SRCDIR\thirdparty\masked_occlusion_culling\MaskedOcclusionCullingAVX512.cpp"
+				{
+					$Configuration
+					{
+						$Compiler
+						{
+							$Create/UsePrecompiledHeader		"Not Using Precompiled Headers"
+							$AdditionalOptions					"$BASE /Zl /arch:AVX2"
+						}
+					}
+				}
+	}
+
+	$Folder	"MCP Server"
+	{
+		$File	"mcp\automation.cpp" \
+				"mcp\brushes.cpp" \
+				"mcp\core.cpp" \
+				"mcp\core_vmf.cpp" \
+				"mcp\displacements.cpp" \
+				"mcp\entities.cpp" \
+				"mcp\game_config.cpp" \
+				"mcp\host.cpp" \
+				"mcp\image.cpp" \
+				"mcp\log.cpp" \
+				"mcp\main_thread.cpp" \
+				"mcp\models.cpp" \
+				"mcp\organize.cpp" \
+				"mcp\organize_check.cpp" \
+				"mcp\server.cpp" \
+				"mcp\textures.cpp" \
+				"mcp\tools.cpp" \
+				"mcp\tools\brush_tools.cpp" \
+				"mcp\tools\build_tools.cpp" \
+				"mcp\tools\check_tools.cpp" \
+				"mcp\tools\disp_tools.cpp" \
+				"mcp\tools\entity_tools.cpp" \
+				"mcp\tools\game_config_tools.cpp" \
+				"mcp\tools\group_tools.cpp" \
+				"mcp\tools\map_tools.cpp" \
+				"mcp\tools\model_tools.cpp" \
+				"mcp\tools\object_tools.cpp" \
+				"mcp\tools\selection_tools.cpp" \
+				"mcp\tools\session_tools.cpp" \
+				"mcp\tools\texture_tools.cpp" \
+				"mcp\tools\view_tools.cpp" \
+				"mcp\tools\visgroup_tools.cpp" \
+				"mcp\views.cpp"
+				{
+					$Configuration
+					{
+						$Compiler
+						{
+							$AdditionalIncludeDirectories		"$BASE;$SRCDIR\thirdparty"
+							$Create/UsePrecompiledHeader		"Not Using Precompiled Headers"
+							$AdditionalOptions					"$BASE /std:c++20 /bigobj"
+						}
+					}
+				}
+
+		$File	"mcp\automation.h"
+		$File	"mcp\brushes.h"
+		$File	"mcp\core.h"
+		$File	"mcp\displacements.h"
+		$File	"mcp\entities.h"
+		$File	"mcp\game_config.h"
+		$File	"mcp\host.h"
+		$File	"mcp\image.h"
+		$File	"mcp\instances.h"
+		$File	"mcp\log.h"
+		$File	"mcp\main_thread.h"
+		$File	"mcp\models.h"
+		$File	"mcp\organize.h"
+		$File	"mcp\organize_check.h"
+		$File	"mcp\server.h"
+		$File	"mcp\textures.h"
+		$File	"mcp\tools.h"
+		$File	"mcp\tools\object_helpers.h"
+		$File	"mcp\views.h"
+	}
+
 	$Folder	"Link Libraries"
 	{
-		$Lib	"$SRCDIR\lib\public\bitmap"
-		$Lib	"$SRCDIR\lib\public\bonesetup"
-		$Lib	"$SRCDIR\lib\public\choreoobjects"
-		$Lib	"$SRCDIR\lib\public\datamodel"
-		$Lib	"$SRCDIR\lib\public\dme_controls"
-		$Lib	"$SRCDIR\lib\public\dmserializers"
-		$Lib	"$SRCDIR\lib\public\dmxloader"
-		$Lib	"$SRCDIR\lib\public\fgdlib"
-		$Lib	"$SRCDIR\lib\public\fow"
-		$Lib	"$SRCDIR\lib\common\jpeglib"
-		$Lib	"$SRCDIR\lib\public\mathlib"
-		$Lib	"$SRCDIR\lib\public\matsys_controls"
-		$Lib	"$SRCDIR\lib\public\movieobjects"
-		$Lib	"$SRCDIR\lib\public\particles"
-		$Lib	"$SRCDIR\lib\public\raytrace"
-		$Lib	"$SRCDIR\lib\public\tier2"
-		$Lib	"$SRCDIR\lib\public\tier3"
-		$Lib	"$SRCDIR\lib\public\toolutils"
-		$Lib	"$SRCDIR\lib\public\vgui_controls"
-		$ImplibExternal	steam_api
+		$Lib	"$LIBPUBLIC\bitmap"
+		$Lib	"$LIBPUBLIC\bonesetup"
+		$Lib	"$LIBPUBLIC\choreoobjects"
+		$Lib	"$LIBPUBLIC\datamodel"
+		$Lib	"$LIBPUBLIC\dme_controls"
+		$Lib	"$LIBPUBLIC\dmserializers"
+		$Lib	"$LIBPUBLIC\dmxloader"
+		$Lib	"$LIBPUBLIC\fgdlib"
+		$Lib	"$LIBPUBLIC\fow"
+		$Lib	"$LIBCOMMON\jpeglib"
+		$Lib	"$LIBPUBLIC\mathlib"
+		$Lib	"$LIBPUBLIC\matsys_controls"
+		$Lib	"$LIBPUBLIC\movieobjects"
+		$Lib	"$LIBPUBLIC\particles"
+		$Lib	"$LIBPUBLIC\raytrace"
+		$Lib	"$LIBPUBLIC\tier2"
+		$Lib	"$LIBPUBLIC\tier3"
+		$Lib	"$LIBPUBLIC\toolutils"
+		$Lib	"$LIBPUBLIC\vgui_controls"
+		$ImplibExternal	steam_api64
 	}
 
 	$File	"whatsnew.txt"

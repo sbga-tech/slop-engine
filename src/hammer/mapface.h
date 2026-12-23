@@ -199,8 +199,8 @@ struct TEXTURE
 };
 
 
-#define FACE_FLAGS_NOSHADOW 1
-#define FACE_FLAGS_NODRAW_IN_LPREVIEW 2
+#define FACE_FLAGS_NODRAW_IN_LPREVIEW 1
+#define FACE_FLAGS_SKY 2		// the lit preview shows the sky here
 
 
 
@@ -251,10 +251,10 @@ public:
 	void RotateTextureAxes(float fDegrees);
 	void InitializeTextureAxes(TextureAlignment_t eAlignment, DWORD dwFlags);
 	void JustifyTexture(TextureJustification_t eJustification);
-	void JustifyTextureUsingExtents(TextureJustification_t eJustification, Extents_t Extents);
+	void JustifyTextureUsingExtents(TextureJustification_t eJustification, const Extents_t Extents);
 	void GetFaceBounds(Vector& pfMins, Vector& pfMaxs) const;
 	void GetFaceExtents(Extents_t Extents) const;
-	void GetTextureExtents(Extents_t Extents, Vector2D & TopLeft, Vector2D & BottomRight) const;
+	void GetTextureExtents(const Extents_t Extents, Vector2D & TopLeft, Vector2D & BottomRight) const;
 	int GetTextureAlignment(void) const;
 	void GetFaceTextureExtents(Vector2D & TopLeft, Vector2D & BottomRight) const;
 
@@ -316,6 +316,8 @@ public:
 	inline void SetDisp( EditDispHandle_t handle, bool bDestroyPrevious = true );
 	inline EditDispHandle_t GetDisp( void );
 	inline bool HasDisp( void ) const;
+	bool DrawsInLightPreview() const { return !( m_nFaceFlags & FACE_FLAGS_NODRAW_IN_LPREVIEW ); }
+	bool IsSky() const { return ( m_nFaceFlags & FACE_FLAGS_SKY ) != 0; }
 
 	bool ShouldRenderLast();
 	void GetDownVector( int index, Vector& downVect );
@@ -348,7 +350,6 @@ public:
 
 	void DoTransform(const VMatrix &matrix);
 
-	virtual void AddShadowingTriangles( CUtlVector<Vector> &tri_list );
 
 	DetailObjects		*m_pDetailObjects;
 	
@@ -560,7 +561,7 @@ public:
 
 	inline CMapFaceList(void) {}
 	inline CMapFaceList(CMapFaceList const &other);
-	inline CMapFaceList &CMapFaceList::operator =(CMapFaceList const &other);
+	inline CMapFaceList &operator =(CMapFaceList const &other);
 
 	inline int FindFaceID(int nFaceID);
 	void Intersect(CMapFaceList &IntersectWith, CMapFaceList &In, CMapFaceList &Out);
@@ -615,7 +616,7 @@ public:
 
 	inline CMapFaceIDList(void) {}
 	inline CMapFaceIDList(CMapFaceIDList const &other);
-	inline CMapFaceIDList &CMapFaceIDList::operator =(CMapFaceIDList const &other);
+	inline CMapFaceIDList &operator =(CMapFaceIDList const &other);
 
 	void Intersect(CMapFaceIDList &IntersectWith, CMapFaceIDList &In, CMapFaceIDList &Out);
 };

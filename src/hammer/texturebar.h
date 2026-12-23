@@ -31,6 +31,7 @@ class CTextureBar : public CHammerBar
 		void NotifyGraphicsChanged(void);
 		void NotifyNewMaterial( IEditorTexture *pTexture );
 		void SelectTexture(LPCSTR pszTextureName);
+		bool SelectTexture(IEditorTexture *pTexture);
 
 	protected:
 

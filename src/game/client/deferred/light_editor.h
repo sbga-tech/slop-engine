@@ -1,35 +1,11 @@
-// Authored map lights in Hammer units, with camera-space angles for interactive aiming.
 #pragma once
 
-#include "mathlib/vector.h"
+#include "map_light.h"
 #include "tier1/utlvector.h"
 #include "tier1/strtools.h"
 #include "tier1/interface.h"
 
 class KeyValues;
-
-struct EditorLight_t
-{
-	int id;				// BSP ordinal including worldspawn, followed by editor-created lights.
-	int hammerId;
-	bool enabled;
-	char classname[32];
-	Vector origin;
-	QAngle angles;
-	Vector color;		// sRGB 0..255
-	float brightness;	// Effective HDR brightness after _lightscaleHDR.
-	float radius;		// Zero uses the map falloff.
-	float innerCone, outerCone;
-	int volumetric, shadow;	// -1 keeps the map property; 0 off, 1 on.
-	char cookie[MAX_PATH];
-
-	bool IsBeam() const;
-	bool IsSpot() const { return !V_stricmp( classname, "light_spot" ); }
-	bool IsDirectional() const
-	{
-		return !V_stricmp( classname, "light_environment" ) || !V_stricmp( classname, "light_directional" );
-	}
-};
 
 class CViewSetup;
 

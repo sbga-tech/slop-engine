@@ -24,7 +24,6 @@
 #include "materialsystem/imaterialsystem.h"
 #include "materialsystem/materialsystemutil.h"
 #include "materialsystem/itexture.h"
-#include "../materialsystem/itextureinternal.h"
 #include "pixelwriter.h"
 #include "TextureSystem.h"
 #include "SculptOptions.h"

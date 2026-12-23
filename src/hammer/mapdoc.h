@@ -27,7 +27,6 @@ class CMapGroup;
 class CMapView;
 class CMapView3D;
 class CMapView2D;
-class IBSPLighting;
 class CRender;
 class CManifest;
 class CFoW;
@@ -229,7 +228,6 @@ class CMapDoc : public CDocument
 
 		virtual bool IsManifest( void ) { return false; }
 
-		IBSPLighting	*GetBSPLighting()	{ return m_pBSPLighting; }
 		CToolManager	*GetTools()			{ return m_pToolManager; } // return tools working on this document
 		CSelection		*GetSelection()		{ return m_pSelection;	} // return current selection
 
@@ -364,7 +362,6 @@ class CMapDoc : public CDocument
 		void DeleteObject(CMapClass *pObject);
 		void DeleteObjectList(CMapObjectList &List);
 
-		void InternalEnableLightPreview( bool bCustomFilename );
 
 		//
 		// Object selection:
@@ -437,11 +434,21 @@ class CMapDoc : public CDocument
 		inline CMapWorld *GetMapWorld(void);
 		inline CGameConfig *GetGame(void);
 		inline int GetGridSpacing(void) { return(max(m_nGridSpacing, 1)); }
+		void SetGridSpacing(int nSpacing);
 		inline CGridNav *GetGridNav(void);
 
 		inline CHistory *GetDocHistory(void);
 
 		inline int GetNextMapObjectID(void);
+		int PeekNextMapObjectID(void) const { return m_nNextMapObjectID; }
+		void SetNextMapObjectID(int nID) { m_nNextMapObjectID = nID; }
+
+		void GroupSelectedObjects(void) { OnToolsGroup(); }
+		void UngroupSelectedObjects(void) { OnToolsUngroup(); }
+		void LoadPointFile(void) { OnMapLoadpointfile(); }
+		void UnloadPointFile(void) { OnMapUnloadpointfile(); }
+		void LoadPortalFile(void) { OnMapLoadportalfile(); }
+		void UnloadPortalFile(void) { OnMapUnloadportalfile(); }
 		inline int GetNextLoadID();			// PORTAL2 SHIP: keep track of load order to preserve it on save so that maps can be diffed.
 		inline int GetNextNodeID(void);
 		inline void SetNextNodeID(int nID);
@@ -572,6 +579,7 @@ class CMapDoc : public CDocument
 		bool LoadVMF( const char *pszFileName, int LoadFlags = VMF_LOAD_ACTIVATE );
 		void PostloadDocument(const char *pszFileName);
 		inline bool IsLoading(void);
+		void SetLoading(bool bLoading) { m_bLoading = bLoading; }
 
 		inline void SetInitialUpdate( void ) { m_bHasInitialUpdate = true; }
 		inline bool HasInitialUpdate( void ) { return m_bHasInitialUpdate; }
@@ -750,7 +758,6 @@ class CMapDoc : public CDocument
 		float m_flAnimationTime;		// Current time in the animation
 		bool m_bIsAnimating;
 
-		IBSPLighting		*m_pBSPLighting;
 
 		//
 		// Visgroups.
@@ -793,12 +800,6 @@ class CMapDoc : public CDocument
 		afx_msg void OnEditApplytexture();
 		afx_msg void OnToolsSubtractselection();
 		afx_msg void OnToolsCenterOrigins();
-		afx_msg void OnEnableLightPreview();
-		afx_msg void OnEnableLightPreviewCustomFilename();
-		afx_msg void OnDisableLightPreview();
-		afx_msg void OnToggleLightPreview();
-		afx_msg void OnUpdateLightPreview();
-		afx_msg void OnAbortLightCalculation();
 		afx_msg void OnEditCopy();
 		afx_msg void OnEditPaste();
 		afx_msg void OnUpdateEditSelection(CCmdUI *pCmdUI);

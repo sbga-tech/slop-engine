@@ -14,6 +14,7 @@
 #pragma warning(pop)
 #include "BuildNum.h"
 #include "EditGameConfigs.h"
+#include "lightpreview.h"
 #include "Splash.h"
 #include "Options.h"
 #include "custommessages.h"
@@ -36,7 +37,6 @@
 #include "ToolManager.h"
 #include "Hammer.h"
 #include "StudioModel.h"
-#include "ibsplighting.h"
 #include "statusbarids.h"
 #include "tier0/icommandline.h"
 #include "soundsystem.h"
@@ -54,11 +54,12 @@
 #include "MapWorld.h"
 #include "HammerVGui.h"
 #include "vgui_controls/Controls.h"
-#include "lpreview_thread.h"
 #include "SteamWriteMiniDump.h"
 #include "inputsystem/iinputsystem.h"
 #include "datacache/idatacache.h"
 #include "steam/steam_api.h"
+#include "vgui/ivgui.h"
+#include "vgui/isurface.h"
 #include "toolframework/ienginetool.h"
 #include "toolutils/enginetools_int.h"
 #include "objectproperties.h"
@@ -70,6 +71,8 @@
 #include "tablet.h"
 #include "dialogwithcheckbox.h"
 #include "configmanager.h"
+#include "mcp/automation.h"
+#include "mcp/host.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -119,13 +122,6 @@ COptions Options;
 CShell g_Shell;
 CShellMessageWnd g_ShellMessageWnd;
 CMessageWnd *g_pwndMessage = NULL;
-
-// IPC structures for lighting preview thread
-CMessageQueue<MessageToLPreview> g_HammerToLPreviewMsgQueue;
-CMessageQueue<MessageFromLPreview> g_LPreviewToHammerMsgQueue;
-ThreadHandle_t g_LPreviewThread;
-CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
 
 
 bool	CHammer::m_bIsNewDocumentVisible = true;
@@ -563,7 +559,6 @@ bool CHammer::Connect( CreateInterfaceFn factory )
 
 	// Set up SteamApp() interface (for checking app ownership)
 	SteamAPI_InitSafe();
-	g_SteamAPIContext.Init();
 
 	// Load the options
 	// NOTE: Have to do this now, because we need it before Inits() are called 
@@ -581,6 +576,25 @@ bool CHammer::Connect( CreateInterfaceFn factory )
 	}
 
 	return true;
+}
+
+
+// Hammer opens the command line's map inside Init, and its 2D views attach to the VGUI surface's root panel, so every
+// module it draws with must be initialized first. The app framework only orders systems by declared dependencies.
+static AppSystemInfo_t s_HammerDependencies[] =
+{
+	{ "materialsystem.dll",	MATERIAL_SYSTEM_INTERFACE_VERSION },
+	{ "inputsystem.dll",	INPUTSYSTEM_INTERFACE_VERSION },
+	{ "studiorender.dll",	STUDIO_RENDER_INTERFACE_VERSION },
+	{ "datacache.dll",		MDLCACHE_INTERFACE_VERSION },
+	{ "vguimatsurface.dll",	VGUI_SURFACE_INTERFACE_VERSION },
+	{ "vgui2.dll",			VGUI_IVGUI_INTERFACE_VERSION },
+	{ NULL, NULL }
+};
+
+const AppSystemInfo_t *CHammer::GetDependencies()
+{
+	return s_HammerDependencies;
 }
 
 
@@ -1044,7 +1058,14 @@ BOOL CHammer::InitInstance()
 //-----------------------------------------------------------------------------
 CGameConfig *CHammer::PromptForGameConfig()
 {
+	if (host::headless() && !CommandLine()->FindParm("-chooseconfig"))
+	{
+		// Nobody can answer the dialog. A game that was asked for but not found is an error.
+		return GetVProjectCmdLineValue() ? NULL : Options.configs.GetGameConfig(0);
+	}
+
 	CEditGameConfigs dlg(TRUE, GetMainWnd());
+	host::GameConfigPrompt prompt(dlg);
 	if (dlg.DoModal() != IDOK)
 	{
 		return NULL;
@@ -1062,6 +1083,8 @@ bool CHammer::InitSessionGameConfig(const char *szGame)
 {
 	CGameConfig *pConfig = NULL;
 	bool bManualChoice = false;
+
+	host::start();
 
 	if ( CommandLine()->FindParm( "-chooseconfig" ) )
 	{
@@ -1336,27 +1359,7 @@ InitReturnVal_t CHammer::HammerInternalInit()
 
 	if ( !IsFoundryMode() )
 	{
-		//
-		// Init the game and mod dirs in the file system.
-		// This needs to happen before calling Init on the material system.
-		//
-		CFSSearchPathsInit initInfo;
-		initInfo.m_pFileSystem = g_pFullFileSystem;
-		initInfo.m_pDirectoryName = g_pGameConfig->m_szModDir;
-		if ( !initInfo.m_pDirectoryName[0] )
-		{
-			static char pTempBuf[MAX_PATH];
-			APP()->GetDirectory(DIR_PROGRAM, pTempBuf);
-			strcat( pTempBuf, "..\\hl2" );
-			initInfo.m_pDirectoryName = pTempBuf;
-		}
-
 		CSplashWnd::ShowSplashScreen(pMainFrame);
-
-		if ( FileSystem_LoadSearchPaths( initInfo ) != FS_OK )
-		{
-			Error( "Unable to load search paths!\n" );
-		}
 
 		// Report this for the user's sake
 		HammerFileSystem_ReportSearchPath( "GAME" );
@@ -1457,15 +1460,14 @@ InitReturnVal_t CHammer::HammerInternalInit()
 
 	CSplashWnd::HideSplashScreen();
 
-	// create the lighting preview thread
-	g_LPreviewThread = CreateSimpleThread( LightingPreviewThreadFN, 0 );
-
 	return INIT_OK;
 }
 
 int CHammer::MainLoop()
 {
-	return WrapFunctionWithMinidumpHandler( StaticInternalMainLoop, this, -1 );
+	int nResult = WrapFunctionWithMinidumpHandler( StaticInternalMainLoop, this, -1 );
+	host::stop();
+	return nResult;
 }
 
 
@@ -1487,6 +1489,8 @@ int CHammer::InternalMainLoop()
 
 	// We've got our own message pump here
 	g_pInputSystem->EnableMessagePump( false );
+
+	host::main_loop_started();
 
 	// Acquire and dispatch messages until a WM_QUIT message is received.
 	for (;;)
@@ -1551,14 +1555,6 @@ int CHammer::InternalMainLoop()
 //-----------------------------------------------------------------------------
 void CHammer::Shutdown()
 {
-	if ( g_LPreviewThread )
-	{
-		MessageToLPreview StopMsg( LPREVIEW_MSG_EXIT );
-		g_HammerToLPreviewMsgQueue.QueueMessage( StopMsg );
-		ThreadJoin( g_LPreviewThread );
-		g_LPreviewThread = 0;
-	}
-
 	// Execute the pre-shutdown registered callbacks
 	for ( int iFn = s_appRegisteredPreShutdownFns.Count(); iFn --> 0 ; )
 	{
@@ -1588,6 +1584,7 @@ void CHammer::Shutdown()
 		}
 	}
 
+	LightPreview::Shutdown();
 	g_Textures.ShutDown();
 
 	// Shutdown the sound system
@@ -2022,11 +2019,14 @@ CDocument *CHammer::OpenDocumentOrInstanceFile(LPCTSTR lpszFileName)
 	CDocument	*pDoc = m_pDocManager->OpenDocumentFile( SaveFileName );
 	CMapDoc		*pMapDoc = dynamic_cast< CMapDoc * >( pDoc );
 
-	if ( pMapDoc )
+	if ( !pMapDoc )
 	{
-		CMapDoc::SetActiveMapDoc( pMapDoc );
-		pMapDoc->CheckFileStatus();
+		// The file could not be loaded; the document has already said why.
+		return pDoc;
 	}
+
+	CMapDoc::SetActiveMapDoc( pMapDoc );
+	pMapDoc->CheckFileStatus();
 
 	if( pDoc && Options.general.bLoadwinpos && Options.general.bIndependentwin)
 	{
@@ -2263,56 +2263,6 @@ bool CHammer::GetForceRenderNextFrame()
 
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pDoc - 
-//-----------------------------------------------------------------------------
-void CHammer::UpdateLighting(CMapDoc *pDoc)
-{
-	static int lastPercent = -20000;
-	int curPercent = -10000;
-	
-	IBSPLighting *pLighting = pDoc->GetBSPLighting();
-	if ( pLighting )
-	{
-		// Update 5x / second.
-		static DWORD lastTime = 0;
-
-		DWORD curTime = GetTickCount();
-		if ( curTime - lastTime < 200 )
-		{
-			curPercent = lastPercent; // no change
-		}
-		else
-		{
-			curPercent = (int)( pLighting->GetPercentComplete() * 10000.0f );
-			lastTime = curTime;
-		}
-
-		// Redraw the views when new lightmaps are ready.
-		if ( pLighting->CheckForNewLightmaps() )
-		{
-			SetForceRenderNextFrame();
-			pDoc->UpdateAllViews( MAPVIEW_UPDATE_ONLY_3D );
-		}
-	}
-
-	// Update the status text.
-	if ( curPercent == -10000 )
-	{
-		SetStatusText( SBI_LIGHTPROGRESS, "<->" );
-	}
-	else if( curPercent != lastPercent )
-	{
-		char str[256];
-		sprintf( str, "%.2f%%", curPercent / 100.0f );
-		SetStatusText( SBI_LIGHTPROGRESS, str );
-	}
-
-	lastPercent = curPercent;	
-}
-
-
-//-----------------------------------------------------------------------------
 // Purpose: Performs idle processing. Runs the frame and does MFC idle processing.
 // Input  : lCount - The number of times OnIdle has been called in succession,
 //				indicating the relative length of time the app has been idle without
@@ -2326,7 +2276,6 @@ BOOL CHammer::OnIdle(LONG lCount)
 	CMapDoc *pDoc = CMapDoc::GetActiveMapDoc();
 	if (pDoc)
 	{
-		UpdateLighting(pDoc);
 	}
 
 	g_Textures.UpdateFileChangeWatchers();
@@ -2357,9 +2306,6 @@ void CHammer::RunFrame(void)
 #endif
 
 	HammerVGui()->Simulate();
-
-	if ( CMapDoc::GetActiveMapDoc() && !IsClosing() || m_bForceRenderNextFrame )
-		HandleLightingPreview();
 
 	// never render without document or when closing down
 	// usually only render when active, but not compiling a map unless forced
@@ -2411,6 +2357,17 @@ void CHammer::RunFrame(void)
 // Purpose: Overloaded Run so that we can control the framerate for realtime
 //			rendering in the 3D view.
 // Output : As MFC CWinApp::Run.
+//-----------------------------------------------------------------------------
+int CHammer::DoMessageBox(LPCTSTR lpszPrompt, UINT nType, UINT nIDPrompt)
+{
+	if ( int nAnswer = automation::answer_message_box( lpszPrompt, nType ) )
+		return nAnswer;
+
+	return CWinApp::DoMessageBox( lpszPrompt, nType, nIDPrompt );
+}
+
+
+//-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 int CHammer::Run(void)
 {

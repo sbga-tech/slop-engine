@@ -315,7 +315,7 @@ void CEntityReportDlg::OnProperties()
 	}
 }
 
-void CEntityReportDlg::OnTimer(UINT nIDEvent) 
+void CEntityReportDlg::OnTimer(UINT_PTR nIDEvent) 
 {
 	CDialog::OnTimer(nIDEvent);
 
@@ -372,7 +372,7 @@ BOOL AddEntityToList(CMapEntity *pEntity, CEntityReportDlg *pDlg)
 			{
 				CMapWorld	*pWorld = pMapDoc->GetMapWorld();
 
-				pWorld->EnumChildren(ENUMMAPCHILDRENPROC(AddEntityToList), DWORD(pDlg), MAPCLASS_TYPE(CMapEntity));
+				pWorld->EnumChildren(ENUMMAPCHILDRENPROC(AddEntityToList), (uintp)pDlg, MAPCLASS_TYPE(CMapEntity));
 			}
 		}
 	}
@@ -477,7 +477,7 @@ void CEntityReportDlg::UpdateEntityList(void)
 
 	// add items to list
 	CMapWorld *pWorld = m_pDoc->GetMapWorld();
-	pWorld->EnumChildren(ENUMMAPCHILDRENPROC(AddEntityToList), DWORD(this), MAPCLASS_TYPE(CMapEntity));
+	pWorld->EnumChildren(ENUMMAPCHILDRENPROC(AddEntityToList), (uintp)this, MAPCLASS_TYPE(CMapEntity));
 
 	m_cEntities.SetRedraw(TRUE);
 	m_cEntities.Invalidate();

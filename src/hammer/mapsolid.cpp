@@ -1406,21 +1406,6 @@ bool CMapSolid::ShouldRenderLast()
 	return false;
 }
 
-void CMapSolid::AddShadowingTriangles( CUtlVector<Vector> &tri_list )
-{
-	for (int nFace = 0; nFace < GetFaceCount(); nFace++)
-	{
-		CMapFace *pFace = GetFace(nFace);
-		pFace->AddShadowingTriangles( tri_list );
-		if( pFace->HasDisp() )
-		{
-			EditDispHandle_t handle = pFace->GetDisp();
-			CMapDisp *pMapDisp = EditDispMgr()->GetDisp( handle );
-			pMapDisp->AddShadowingTriangles( tri_list );
-		}
-	}
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Renders the solid using the default render mode. If the solid is
@@ -1484,28 +1469,9 @@ void CMapSolid::Render3D(CRender3D *pRender)
 			if( bMaskFaces && !pFace->HasDisp() )
 				continue;
 
-			if( pRender->IsInLightingPreview() )
-			{
-				if( nPass == 1 )
-				{
-					if( pFace->GetSelectionState() != SELECT_NONE )
-					{
-						pRender->BeginRenderHitTarget(this, nFace);
-						pFace->Render3D( pRender );
-						pRender->EndRenderHitTarget();
-					}
-				}
-				else
-				{
-					pFace->Render3D( pRender );
-				}
-			}
-			else
-			{
-				pRender->BeginRenderHitTarget(this, nFace);
-				pFace->Render3D( pRender );
-				pRender->EndRenderHitTarget();
-			}
+			pRender->BeginRenderHitTarget(this, nFace);
+			pFace->Render3D( pRender );
+			pRender->EndRenderHitTarget();
 		}
 
 		pRender->PopRenderMode();
@@ -1649,10 +1615,6 @@ bool CMapSolid::ShouldAppearInLightingPreview(void)
 	return true;
 }
 
-bool CMapSolid::ShouldAppearInRaytracedLightingPreview(void)
-{
-	return true;
-}
 
 bool CMapSolid::ShouldAppearOverEngine(void)
 {

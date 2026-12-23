@@ -146,6 +146,7 @@ public:
 	void SetActiveGroup(const char *pcszName);
 	inline int GroupsGetCount() const;
 	inline CTextureGroup *GroupsGet(int nIndex) const;
+	CTextureGroup *GetAllTextureGroup() const { return m_pActiveContext ? m_pActiveContext->pAllGroup : m_pActiveGroup; }
 
 	//
 	// Exposes a list of active textures based on the currently active texture group.
@@ -181,7 +182,7 @@ public:
 	void InformPaletteChanged(void);
 
 	// IMaterialEnumerator interface, Used to add all the world materials into the material list.
-	bool EnumMaterial( const char *pMaterialName, int nContext );
+	bool EnumMaterial( const char *pMaterialName, intp nContext );
 
 	// Used to lazily load in all the textures during app idle.
 	void LazyLoadTextures();

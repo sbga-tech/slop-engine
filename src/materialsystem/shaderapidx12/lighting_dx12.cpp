@@ -917,7 +917,7 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 			// Enhanced previews retain the highres route; only ordinary previews use the direct-only flag.
 			const bool directional = record.cullRadius == 0.f &&
 				( v.highresRoute || ( v.constants.cShadowView1[3] & DX12_SHADOW_VIEW_EDITOR_PREVIEW ) );
-			if ( failure || ( !directional && !( record.cullRadius > 0.f ) ) || !( record.capDist > 0.f ) ||
+			if ( failure || ( !directional && !( record.cullRadius > 0.f ) ) || record.capDist == 0.f ||
 			    record.exponent < 0.f ||
 			    ( !point && ( record.outerConeCos < -1.f || record.outerConeCos > 1.f || record.innerConeCos < record.outerConeCos || record.innerConeCos > 1.f ) ) )
 			{

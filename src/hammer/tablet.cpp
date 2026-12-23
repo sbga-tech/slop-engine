@@ -12,7 +12,7 @@
 #define MAX_PACKETS 1000
 
 
-static LOGCONTEXT LogContext;
+static LOGCONTEXTA LogContext;
 static HCTX hGlobalContext;
 static AXIS NormalAxis;
 static float m_flLastPressure;
@@ -20,6 +20,29 @@ static bool bWinTabAvailable = false;
 static bool bWinTabOpened = false;
 static bool bLMBDown = false;
 static DWORD	nLastTime = 0;
+
+// Wintab entry points. The tablet driver installs wintab32.dll (also the 64-bit one); without it there is no pressure.
+typedef UINT ( API *WTInfoFn )( UINT, UINT, LPVOID );
+typedef HCTX ( API *WTOpenFn )( HWND, LPLOGCONTEXTA, BOOL );
+typedef int ( API *WTPacketsGetFn )( HCTX, int, LPVOID );
+typedef BOOL ( API *WTQueueSizeSetFn )( HCTX, int );
+static WTInfoFn s_pWTInfo;
+static WTOpenFn s_pWTOpen;
+static WTPacketsGetFn s_pWTPacketsGet;
+static WTQueueSizeSetFn s_pWTQueueSizeSet;
+
+static bool WinTab_Load()
+{
+	HMODULE module = LoadLibraryExA( "wintab32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32 );
+	if ( !module )
+		return false;
+
+	s_pWTInfo = (WTInfoFn)GetProcAddress( module, "WTInfoA" );
+	s_pWTOpen = (WTOpenFn)GetProcAddress( module, "WTOpenA" );
+	s_pWTPacketsGet = (WTPacketsGetFn)GetProcAddress( module, "WTPacketsGet" );
+	s_pWTQueueSizeSet = (WTQueueSizeSetFn)GetProcAddress( module, "WTQueueSizeSet" );
+	return s_pWTInfo && s_pWTOpen && s_pWTPacketsGet && s_pWTQueueSizeSet;
+}
 
 
 //-----------------------------------------------------------------------------
@@ -33,7 +56,7 @@ bool WinTab_Init( )
 
 	errmode = SetErrorMode( SEM_NOOPENFILEERRORBOX | SEM_FAILCRITICALERRORS );
 
-	bWinTabAvailable = WTInfo( 0, 0, NULL ) != 0;
+	bWinTabAvailable = WinTab_Load() && s_pWTInfo( 0, 0, NULL ) != 0;
 
 	SetErrorMode( errmode );
 
@@ -60,20 +83,20 @@ void WinTab_Open( HWND hWnd )
 	memset( &LogContext, 0, sizeof( LogContext ) );
 
 	// Get default context information
-	WTInfo( WTI_DEFCONTEXT, 0, &LogContext );
+	s_pWTInfo( WTI_DEFCONTEXT, 0, &LogContext );
 
 	// Open the context
 	LogContext.lcPktData = PACKETDATA;
 	LogContext.lcPktMode = PACKETMODE;
 	LogContext.lcOptions = CXO_MESSAGES | CXO_SYSTEM;
 
-	hGlobalContext = WTOpen( hWnd, &LogContext, TRUE );
+	hGlobalContext = s_pWTOpen( hWnd, &LogContext, TRUE );
 
 	bWinTabOpened = true;
 
-	WTInfo( WTI_DEVICES + LogContext.lcDevice, DVC_NPRESSURE, &NormalAxis );
+	s_pWTInfo( WTI_DEVICES + LogContext.lcDevice, DVC_NPRESSURE, &NormalAxis );
 
-	WTQueueSizeSet( hGlobalContext, MAX_PACKETS );
+	s_pWTQueueSizeSet( hGlobalContext, MAX_PACKETS );
 }
 
 
@@ -88,7 +111,7 @@ void WinTab_Packet( WPARAM wSerial, LPARAM hContext )
 
 	PACKET	WTPacketData[ MAX_PACKETS ];
 
-	int nCount = WTPacketsGet( ( HCTX )hContext, MAX_PACKETS, WTPacketData );
+	int nCount = s_pWTPacketsGet( ( HCTX )hContext, MAX_PACKETS, WTPacketData );
 
 	if ( nCount == 0 )
 	{

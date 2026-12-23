@@ -81,6 +81,7 @@ public:
 	void					FreeModel ();
 	bool					LoadModel( const char *modelname );
 	bool					PostLoadModel ( const char *modelname );
+	void					DrawDepth();
 	void					DrawModel3D( CRender3D *pRender, const Color &color, float flAlpha, bool bWireframe);
 	void					DrawModel2D( CRender2D *pRender, float flAlpha, bool bWireFrame);
 	void					AdvanceFrame( float dt );

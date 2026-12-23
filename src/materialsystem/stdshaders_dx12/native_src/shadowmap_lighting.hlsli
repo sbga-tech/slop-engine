@@ -224,7 +224,7 @@ void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool proj
 								float cosine = saturate( dot( s.N, L ) );
 								angular = cosine * ( 1.0 - ShadowMap_DielectricFresnel( cosine, s.projectedTransmissionEta ) );
 							}
-							float specularAngular = s.specular ? ShadowMap_SpecularAngular( s, L ) : 0.0;
+							float specularAngular = s.specular && !PBR_LightDiffuseOnly( light ) ? ShadowMap_SpecularAngular( s, L ) : 0.0;
 							[branch] if ( angular > 0.0 || specularAngular > 0.0 )
 							{
 								const bool contact = s.mode != 4 && r.noScreenMasks == 0;

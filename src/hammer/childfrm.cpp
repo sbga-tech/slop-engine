@@ -48,7 +48,6 @@ BEGIN_MESSAGE_MAP(CChildFrame, CMDIChildWnd)
 	ON_COMMAND(ID_VIEW_3DTEXTURED, OnView3dTextured)
 	ON_COMMAND(ID_VIEW_3DTEXTURED_SHADED, OnView3dTexturedShaded)
 	ON_COMMAND(ID_VIEW_LIGHTINGPREVIEW, OnView3dLightingPreview)
-	ON_COMMAND(ID_VIEW_LIGHTINGPREVIEW_RAYTRACED, OnView3dLightingPreviewRayTraced)
 	ON_COMMAND(ID_VIEW_3DLIGHTMAP_GRID, OnView3dLightmapGrid)
 	ON_COMMAND(ID_VIEW_3DWIREFRAME, OnView3dWireframe)
 	ON_COMMAND(ID_VIEW_3DSMOOTH, OnView3dSmooth)
@@ -425,8 +424,7 @@ void CChildFrame::SetViewType(DrawType_t eViewType)
 		case VIEW3D_TEXTURED:
 		case VIEW3D_TEXTURED_SHADED:
 		case VIEW3D_LIGHTMAP_GRID:
-		case VIEW3D_LIGHTING_PREVIEW2:
-		case VIEW3D_LIGHTING_PREVIEW_RAYTRACED:
+		case VIEW3D_LIGHTING_PREVIEW:
 		case VIEW3D_SMOOTHING_GROUP:
 		//case VIEW3D_ENGINE:
 			pNewView = (CMapView3D *)ReplaceView(RUNTIME_CLASS(CMapView3D));
@@ -511,13 +509,9 @@ void CChildFrame::OnView3dTexturedShaded(void)
 
 void CChildFrame::OnView3dLightingPreview(void)
 {
-	SetViewType(VIEW3D_LIGHTING_PREVIEW2);
+	SetViewType(VIEW3D_LIGHTING_PREVIEW);
 }
 
-void CChildFrame::OnView3dLightingPreviewRayTraced(void)
-{
-	SetViewType(VIEW3D_LIGHTING_PREVIEW_RAYTRACED);
-}
 //-----------------------------------------------------------------------------
 // Purpose: Handles the ID_VIEW_3DTEXTURED command when the active view is a 2D view.
 //-----------------------------------------------------------------------------
@@ -622,8 +616,7 @@ BOOL CChildFrame::OnCreateClient(LPCREATESTRUCT lpcs, CCreateContext *pContext)
 					case VIEW3D_TEXTURED:
 					case VIEW3D_TEXTURED_SHADED:
 					case VIEW3D_LIGHTMAP_GRID:
-					case VIEW3D_LIGHTING_PREVIEW2:
-					case VIEW3D_LIGHTING_PREVIEW_RAYTRACED:
+					case VIEW3D_LIGHTING_PREVIEW:
 					case VIEW3D_SMOOTHING_GROUP:
 					{
 						m_wndSplitter->CreateView(nRow, nCol, RUNTIME_CLASS(CMapView3D), sizeView, pContext);

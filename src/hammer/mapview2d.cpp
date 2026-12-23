@@ -345,6 +345,8 @@ void CMapView2D::Render()
 	CUtlVector<CMapClass *> selectedObjects;
 	CUtlVector<CMapClass *> helperObjects;
 
+	GetRender()->BeginBatch();
+
 	for (int i = 0; i < m_RenderList.Count(); i++)
 	{
 		CMapClass *pObject = m_RenderList[i];
@@ -368,13 +370,19 @@ void CMapView2D::Render()
 		}
 	}
 
+	GetRender()->EndBatch();
+
 	//
 	// Render selected objects in second batch, so they overdraw normal object
 	//
+	GetRender()->BeginBatch();
+
 	for (int i = 0; i < selectedObjects.Count(); i++)
 	{
 		selectedObjects[i]->Render2D( GetRender() );
 	}
+
+	GetRender()->EndBatch();
 
 	GetRender()->DrawInstanceStencil();
 

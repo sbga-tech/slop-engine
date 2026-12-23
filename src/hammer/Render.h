@@ -91,8 +91,7 @@ enum EditorRenderMode_t
 	RENDER_MODE_SELECTION_OVERLAY,
 	RENDER_MODE_SMOOTHING_GROUP,
 	RENDER_MODE_TEXTURED_SHADED,
-	RENDER_MODE_LIGHT_PREVIEW2,
-	RENDER_MODE_LIGHT_PREVIEW_RAYTRACED,
+	RENDER_MODE_LIGHT_PREVIEW,			// lit by the map's lights through the DX12 lighting view
 	RENDER_MODE_INSTANCE_OVERLAY,
 };
 
@@ -205,6 +204,11 @@ public:
 			void DrawArrow( Vector const &vStart, Vector const &vEnd );
 			void DrawPlane( const Vector &p0, const Vector &p1, const Vector &p2, const Vector &p3, bool bFill = false );
 
+	// Between these calls, lines, line loops and handles drawn in the default render mode are collected and drawn
+	// together. A large map has too many brush faces for one draw call each.
+			void BeginBatch();
+			void EndBatch();
+
 	// client space helper functions:
 			void DrawFilledRect( Vector2D& pt1, Vector2D& pt2, unsigned char *pColor, bool bBorder );
 
@@ -250,6 +254,24 @@ protected:
 	void DrawCross( Vector2D& pt1, Vector2D& pt2, unsigned char *pColor );
 	void DrawCircle( Vector2D &vCenter, float fRadius, int nSegments, unsigned char *pColor );
 	void DrawRect( Vector2D& pt1, Vector2D& pt2, unsigned char *pColor );
+
+	struct BatchVertex_t
+	{
+		Vector	m_vecPosition;
+		Color	m_Color;
+	};
+	bool IsBatching() const { return m_bBatching && !m_bIsLocalTransform && m_eCurrentRenderMode == m_eDefaultRenderMode; }
+	void BatchLine( CUtlVector<BatchVertex_t> &batch, const Vector &vStart, const Vector &vEnd, const Color &color );
+	void BatchLineLoop( int nPoints, const Vector *pPoints );
+	void BatchHandle( const Vector2D &vCenter );
+	void FlushBatch( CUtlVector<BatchVertex_t> &batch, MaterialPrimitiveType_t type, bool bClientSpace );
+
+	bool						m_bBatching;
+	CUtlVector<BatchVertex_t>	m_BatchLines;			// world space
+	CUtlVector<BatchVertex_t>	m_BatchHandleLines;		// client space
+	CUtlVector<BatchVertex_t>	m_BatchHandleQuads;		// client space
+	CUtlVector<uint32>			m_BatchHandlePixels;	// one bit per pixel that already has a square handle
+	int							m_nBatchWidth, m_nBatchHeight;
 
 protected:
 	CMapView		*m_pView;

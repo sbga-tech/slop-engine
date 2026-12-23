@@ -201,9 +201,10 @@ bool AllocateTargetStorage( CTexture &texture, bool allocate )
 
 	int screenWidth, screenHeight;
 	MaterialSystem().GetBackBufferDimensions( screenWidth, screenHeight );
+	// An editor draws into many windows, each with its own back buffer depth: no target can count on sharing one its size.
 	const bool separate = request.depth == MATERIAL_RT_DEPTH_SEPARATE ||
 	    ( request.depth == MATERIAL_RT_DEPTH_SHARED &&
-	        ( ( !request.explicitRT && g_pShaderAPI->DoRenderTargetsNeedSeparateDepthBuffer() ) ||
+	        ( ( !request.explicitRT && ( g_pShaderAPI->DoRenderTargetsNeedSeparateDepthBuffer() || MaterialSystem().InEditorMode() ) ) ||
 	            state.m_Actual.width > screenWidth || state.m_Actual.height > screenHeight ) );
 	state.m_Flags = request.textureFlags | TEXTUREFLAGS_RENDERTARGET | TextureAlphaFlags( format );
 	if ( fullChain )

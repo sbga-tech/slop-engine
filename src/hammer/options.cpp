@@ -100,10 +100,20 @@ CGameConfig *COptionsConfigs::FindConfig(DWORD dwID, int *piIndex)
 //-----------------------------------------------------------------------------
 CGameConfig *COptionsConfigs::FindConfigForGame(const char *szGame)
 {
+	char szWanted[MAX_PATH];
+	Q_strncpy( szWanted, szGame, sizeof( szWanted ) );
+	Q_FixSlashes( szWanted );
+	Q_StripTrailingSlash( szWanted );
+
 	for (int i = 0; i < nConfigs; i++)
 	{
-		char *pszGameDir = Configs[i]->m_szModDir;
-		if ( Q_stricmp( pszGameDir, szGame ) == 0 )
+		char szGameDir[MAX_PATH];
+		Q_strncpy( szGameDir, Configs[i]->m_szModDir, sizeof( szGameDir ) );
+		Q_FixSlashes( szGameDir );
+		Q_StripTrailingSlash( szGameDir );
+
+		// Either the game directory or the configuration's name.
+		if ( Q_stricmp( szGameDir, szWanted ) == 0 || Q_stricmp( Configs[i]->szName, szGame ) == 0 )
 			return Configs[i];
 	}
 

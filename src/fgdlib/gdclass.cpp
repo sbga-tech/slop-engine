@@ -108,6 +108,9 @@ GDclass::~GDclass(void)
 //-----------------------------------------------------------------------------
 void GDclass::AddBase(GDclass *pBase)
 {
+	if (m_Bases.Find(pBase) == m_Bases.InvalidIndex())
+		m_Bases.AddToTail(pBase);
+
 	int iBaseIndex;
 	Parent->ClassForName(pBase->GetName(), &iBaseIndex);
 

@@ -172,8 +172,8 @@ void CModelBrowser::SaveLoadSettings( bool bSave )
 		{
 			sscanf(str, "%d %d %d %d", &rect.left, &rect.top, &rect.right, &rect.bottom);
 			MoveWindow(rect.left, rect.top, rect.right-rect.left, rect.bottom-rect.top, FALSE);
-			Resize();
 		}
+		Resize();
 
 		str = pApp->GetProfileString(pszIniSection, "Filter");
 

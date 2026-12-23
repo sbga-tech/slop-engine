@@ -242,7 +242,6 @@ public:
 	inline EditDispHandle_t GetCornerNeighbor( int direction, int cornerIndex );
 
 	// for lighting preview
-	void AddShadowingTriangles( CUtlVector<Vector> &tri_list );
 
 	//=========================================================================
 	//

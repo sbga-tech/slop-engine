@@ -39,8 +39,10 @@ class CCullTreeNode : public BoundBox
 		inline int GetObjectCount(void) { return(m_Objects.Count()); }
 		inline CMapClass *GetCullTreeObject(int nObject) { return(m_Objects[nObject]); }
 
+		// Files an object that is new to the tree under its culling bounds. Call on the root of a tree.
+		void InsertCullTreeObject(CMapClass *pObject);
+
 		void AddCullTreeObject(CMapClass *pObject);
-		void AddCullTreeObjectRecurse(CMapClass *pObject);
 
 		CCullTreeNode *FindCullTreeObjectRecurse(CMapClass *pObject);
 
@@ -50,13 +52,14 @@ class CCullTreeNode : public BoundBox
 		void RemoveCullTreeObject(CMapClass *pObject);
 		void RemoveCullTreeObjectRecurse(CMapClass *pObject);
 
-		void UpdateAllCullTreeObjects(void);
 		void UpdateAllCullTreeObjectsRecurse(void);
 
-		void UpdateCullTreeObject(CMapClass *pObject);
 		void UpdateCullTreeObjectRecurse(CMapClass *pObject);
 
 	protected:
+
+		void AddCullTreeObjectRecurse(CMapClass *pObject, const Vector &vecMins, const Vector &vecMaxs);
+		void RemoveCullTreeObjectRecurse(CMapClass *pObject, const Vector &vecMins, const Vector &vecMaxs);
 
 		CUtlVector<CCullTreeNode*> m_Children;	// The child nodes. This is an octree.
 		CMapObjectList m_Objects;		// The objects contained in this node.

@@ -435,7 +435,7 @@ CMaterial::~CMaterial(void)
 // Finds all .VMT files in a particular directory
 //-----------------------------------------------------------------------------
 bool CMaterial::LoadMaterialsInDirectory( char const* pDirectoryName, int nDirectoryNameLen,
-						IMaterialEnumerator *pEnum, int nContext, int nFlags )
+						IMaterialEnumerator *pEnum, intp nContext, int nFlags )
 {
 	//Assert( Q_strnicmp( pDirectoryName, "materials", 9 ) == 0 );
 
@@ -490,7 +490,7 @@ bool CMaterial::LoadMaterialsInDirectory( char const* pDirectoryName, int nDirec
 // that we can load up at a later time 
 //-----------------------------------------------------------------------------
 bool CMaterial::InitDirectoryRecursive( char const* pDirectoryName, 
-						IMaterialEnumerator *pEnum, int nContext, int nFlags )
+						IMaterialEnumerator *pEnum, intp nContext, int nFlags )
 {
 	// Make sure this is an ok directory, otherwise don't bother
 	if (ShouldSkipMaterial( pDirectoryName + MATERIAL_PREFIX_LEN, nFlags ))
@@ -540,7 +540,7 @@ bool CMaterial::InitDirectoryRecursive( char const* pDirectoryName,
 // It only finds their names so we can generate shell materials for them
 // that we can load up at a later time 
 //-----------------------------------------------------------------------------
-void CMaterial::EnumerateMaterials( IMaterialEnumerator *pEnum, const char *szRoot, int nContext, int nFlags )
+void CMaterial::EnumerateMaterials( IMaterialEnumerator *pEnum, const char *szRoot, intp nContext, int nFlags )
 {
 	InitDirectoryRecursive( szRoot, pEnum, nContext, nFlags );
 }
@@ -1331,38 +1331,6 @@ static void InitMaterialSystemConfig(MaterialSystem_Config_t *pConfig)
 }
 
 
-static char const *s_rt_names[]={"_rt_albedo","_rt_normal","_rt_position",
-							   "_rt_accbuf" };
-ImageFormat s_rt_formats[]={ IMAGE_FORMAT_RGBA32323232F, IMAGE_FORMAT_RGBA32323232F, 
-							 IMAGE_FORMAT_RGBA32323232F, 
-							 IMAGE_FORMAT_RGBA16161616F };
-
-static CTextureReference sg_ExtraFP16Targets[NELEMS(s_rt_names)];
-
-
-void AllocateLightingPreviewtextures(void)
-{
-	static bool bHaveAllocated=false;
-	if (! bHaveAllocated )
-	{
-		bHaveAllocated = true;
-		MaterialSystemInterface()->BeginRenderTargetAllocation();
-		for(int idx=0;idx<NELEMS(sg_ExtraFP16Targets);idx++)
-			sg_ExtraFP16Targets[idx].Init(
-				materials->CreateNamedRenderTargetTextureEx2(
-					s_rt_names[idx],
-					512, 512, RT_SIZE_DEFAULT, s_rt_formats[idx],
-					MATERIAL_RT_DEPTH_SHARED, 
-					TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-					CREATERENDERTARGETFLAGS_HDR )
-				);
-		
-		// End block in which all render targets should be allocated (kicking off an Alt-Tab type
-		// behavior)
-		MaterialSystemInterface()->EndRenderTargetAllocation();
-	}
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Output : Returns true on success, false on failure.
@@ -1412,11 +1380,6 @@ bool CMaterial::Initialize( HWND hwnd )
 //-----------------------------------------------------------------------------
 void CMaterial::ShutDown(void)
 {
-	for ( int i = 0; i < NELEMS(sg_ExtraFP16Targets); ++i )
-	{
-		sg_ExtraFP16Targets[i].Shutdown();
-	}
-
 	if (materials != NULL)
 	{
 		materials->UncacheAllMaterials();

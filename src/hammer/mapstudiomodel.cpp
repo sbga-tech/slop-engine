@@ -776,9 +776,11 @@ void CMapStudioModel::Render3D(CRender3D *pRender)
 			pRender->TransformInstanceVector( m_Origin, Origin );
 		}
 
-		if ((fabs(ViewPoint[0] - Origin[0]) < m_fRenderDistance) &&
+		// The lit preview shows the map as the game does, at any distance.
+		if ( pRender->GetCurrentRenderMode() == RENDER_MODE_LIGHT_PREVIEW ||
+			((fabs(ViewPoint[0] - Origin[0]) < m_fRenderDistance) &&
 			(fabs(ViewPoint[1] - Origin[1]) < m_fRenderDistance) &&
-			(fabs(ViewPoint[2] - Origin[2]) < m_fRenderDistance))
+			(fabs(ViewPoint[2] - Origin[2]) < m_fRenderDistance)) )
 		{
 			color32 rgbColor = GetRenderColor();
 
@@ -1094,6 +1096,24 @@ float CMapStudioModel::GetBoundingRadius( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+void CMapStudioModel::DrawDepth( const matrix3x4_t &toWorld )
+{
+	QAngle vecAngles;
+	GetRenderAngles( vecAngles );
+	matrix3x4_t local, world;
+	AngleMatrix( vecAngles, m_Origin, local );
+	ConcatTransforms( toWorld, local, world );
+	Vector vecOrigin;
+	MatrixAngles( world, vecAngles, vecOrigin );
+
+	m_pStudioModel->SetAngles( vecAngles );
+	m_pStudioModel->SetOrigin( vecOrigin.x, vecOrigin.y, vecOrigin.z );
+	m_pStudioModel->SetSkin( m_Skin );
+	m_pStudioModel->SetBodygroups( m_BodyGroup );
+	m_pStudioModel->DrawDepth();
+}
+
+
 const char *CMapStudioModel::GetModelName( void )
 {
 	if ( m_pStudioModel == NULL )

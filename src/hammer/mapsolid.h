@@ -87,7 +87,6 @@ public:
 	bool Subtract(CMapObjectList *pInside, CMapObjectList *pOutside, CMapClass *pSubtractWith);
 
 	virtual bool ShouldAppearInLightingPreview(void);
-	virtual bool ShouldAppearInRaytracedLightingPreview(void);
 	virtual bool ShouldAppearOverEngine(void);
 
 	//
@@ -146,7 +145,6 @@ public:
 	inline bool IsCordonBrush() const;
 	void SetCordonBrush(bool bSet);
 
-	virtual void AddShadowingTriangles( CUtlVector<Vector> &tri_list );
 
 #ifdef _DEBUG
 	void DebugSolid(void);

@@ -57,6 +57,7 @@ class GDclass
 		GDinputvariable *VarForName(const char *pszName, int *piIndex = NULL);
 		BOOL AddVariable(GDinputvariable *pVar, GDclass *pBase, int iBaseIndex, int iVarIndex);
 		void AddBase(GDclass *pBase);
+		const CUtlVector<GDclass *> &GetBases() const { return m_Bases; }
 
 		//
 		// Interface to input information:
@@ -107,6 +108,7 @@ class GDclass
 		bool HasBoundBox() const { return m_bGotSize; }
 
 		inline color32 GetColor(void);
+		color32 &GetColorRef() { return m_rgbColor; }
 
 		//
 		// Interface to helper information:

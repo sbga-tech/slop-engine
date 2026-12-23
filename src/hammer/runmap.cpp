@@ -26,7 +26,6 @@ CRunMap::CRunMap(CWnd* pParent /*=NULL*/)
 	m_strQuakeParms = _T("");
 	m_iLight = -1;
 	m_iQBSP = -1;
-	m_bHDRLight = FALSE;
 	m_bWaitForKeypress = false;
 	//}}AFX_DATA_INIT
 
@@ -36,7 +35,6 @@ CRunMap::CRunMap(CWnd* pParent /*=NULL*/)
 
 	m_iVis = App->GetProfileInt(pszSection, "Vis", 1);
 	m_iLight = App->GetProfileInt(pszSection, "Light", 1);
-	m_bHDRLight = App->GetProfileInt(pszSection, "HDRLight", 0);
 	m_bNoQuake = App->GetProfileInt(pszSection, "No Game", 0);
 	m_strQuakeParms = App->GetProfileString(pszSection, "Game Parms", "+sv_lan 1");
 }
@@ -51,7 +49,6 @@ void CRunMap::DoDataExchange(CDataExchange* pDX)
 	DDX_Radio(pDX, IDC_BSP0, m_iQBSP);
 	DDX_Radio(pDX, IDC_VIS0, m_iVis);
 	DDX_Radio(pDX, IDC_RAD0, m_iLight);
-	DDX_Check(pDX, IDC_RAD_HDR, m_bHDRLight);
 	DDX_Check(pDX, IDC_WAITFORKEYPRESS, m_bWaitForKeypress);
 	//}}AFX_DATA_MAP
 }
@@ -63,7 +60,6 @@ void CRunMap::SaveToIni(void)
 	App->WriteProfileInt(pszSection, "QBSP", m_iQBSP);
 	App->WriteProfileInt(pszSection, "Vis", m_iVis);
 	App->WriteProfileInt(pszSection, "Light", m_iLight);
-	App->WriteProfileInt(pszSection, "HDRLight", m_bHDRLight);
 	App->WriteProfileInt(pszSection, "No Game", m_bNoQuake);
 	App->WriteProfileString(pszSection, "Game Parms", m_strQuakeParms);
 }

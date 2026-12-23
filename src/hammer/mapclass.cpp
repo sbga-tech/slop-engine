@@ -82,6 +82,7 @@ CMapClass *CMapClassManager::CreateObject(MAPCLASSTYPE Type)
 //-----------------------------------------------------------------------------
 CMapClass::CMapClass(void)
 {
+	m_pCullTree = NULL;
 	//
 	// The document manages the unique object IDs. Eventually all object construction
 	// should be done through the document, eliminating the need for CMapClass to know
@@ -850,7 +851,7 @@ CMapClass *CMapClass::PrepareSelection(SelectMode_t eSelectMode)
 //			Type - Unless NULL, only objects of the given type will be enumerated.
 // Output : Returns FALSE if the enumeration was terminated early, TRUE if it completed.
 //-----------------------------------------------------------------------------
-BOOL CMapClass::EnumChildren(ENUMMAPCHILDRENPROC pfn, unsigned int dwParam, MAPCLASSTYPE Type)
+BOOL CMapClass::EnumChildren(ENUMMAPCHILDRENPROC pfn, uintp dwParam, MAPCLASSTYPE Type)
 {
 	FOR_EACH_OBJ( m_Children, pos )
 	{
@@ -886,7 +887,7 @@ BOOL CMapClass::EnumChildren(ENUMMAPCHILDRENPROC pfn, unsigned int dwParam, MAPC
 //			Type - Unless NULL, only objects of the given type will be enumerated.
 // Output : Returns FALSE if the enumeration was terminated early, TRUE if it completed.
 //-----------------------------------------------------------------------------
-BOOL CMapClass::EnumChildrenAndInstances( ENUMMAPCHILDRENPROC pfn, unsigned int dwParam, MAPCLASSTYPE Type )
+BOOL CMapClass::EnumChildrenAndInstances( ENUMMAPCHILDRENPROC pfn, uintp dwParam, MAPCLASSTYPE Type )
 {
 	FOR_EACH_OBJ( m_Children, pos )
 	{
@@ -942,7 +943,7 @@ BOOL CMapClass::EnumChildrenAndInstances( ENUMMAPCHILDRENPROC pfn, unsigned int 
 //			Type - Unless NULL, only objects of the given type will be enumerated.
 // Output : Returns FALSE if the enumeration was terminated early, TRUE if it completed.
 //-----------------------------------------------------------------------------
-BOOL CMapClass::EnumChildrenRecurseGroupsOnly(ENUMMAPCHILDRENPROC pfn, unsigned int dwParam, MAPCLASSTYPE Type)
+BOOL CMapClass::EnumChildrenRecurseGroupsOnly(ENUMMAPCHILDRENPROC pfn, uintp dwParam, MAPCLASSTYPE Type)
 {
 	FOR_EACH_OBJ( m_Children, pos )
 	{

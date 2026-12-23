@@ -162,9 +162,11 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			Draw( false );
 			return;
 		}
-		bool bRefract = params[REFRACT]->GetIntValue() != 0;
-		bool bReflect = params[REFLECTTEXTURE]->IsTexture();
-		bool bCheap = (!bReflect && !bRefract) || UsingEditor( params ) || params[FORCECHEAP]->GetIntValue() != 0;
+		// Hammer renders no reflection view, frame copy or cubemap: draw the water colour and direct light only.
+		const bool bEditor = CanUseEditorMaterials();
+		bool bRefract = !bEditor && params[REFRACT]->GetIntValue() != 0;
+		bool bReflect = !bEditor && params[REFLECTTEXTURE]->IsTexture();
+		bool bCheap = !bEditor && ( ( !bReflect && !bRefract ) || params[FORCECHEAP]->GetIntValue() != 0 );
 		bool bFlow = params[FLOWMAP]->IsTexture();
 		bool bBase = !bCheap && !bFlow && params[BASETEXTURE]->IsTexture();
 		bool bMulti = !bFlow && !bBase && fabs( params[SCROLL1]->GetVecValue()[0] ) > 0.0f;

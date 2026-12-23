@@ -278,7 +278,8 @@ struct DX12LightRecordV1					// 80 bytes
 	float	innerConeCos;				// stopdot after ShadowMap_SpotInnerConeCos; point: DX12_LIGHT_POINT_OUTER_CONE
 	float	constantAttn, linearAttn, quadraticAttn;
 	float	exponent;					// cone exponent; an authored 0 is stored as 1 (both mean a linear cone)
-	float	capDist, fadeStart, fadeEnd;	// capDist > 0 (the manifest's 1e22 when unset); no fade: fadeEnd <= fadeStart
+	float	capDist, fadeStart, fadeEnd;	// capDist: the manifest's 1e22 when unset, negative for a diffuse-only light;
+										// no fade: fadeEnd <= fadeStart
 	uint32	slots;						// DX12_LIGHT_SLOTS
 };
 

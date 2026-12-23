@@ -29,6 +29,8 @@ public:
 	CGameConfig *GetSelectedGame()
 	{ return m_pSelectedGame; }	// get selected game config after dialog is run
 
+	void Choose(CGameConfig *pConfig) { m_pSelectedGame = pConfig; EndDialog(IDOK); }
+
 // Dialog Data
 	//{{AFX_DATA(CEditGameConfigs)
 	enum { IDD = IDD_EDITGAMECONFIGS };

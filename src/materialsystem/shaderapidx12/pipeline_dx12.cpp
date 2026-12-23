@@ -1300,9 +1300,11 @@ void CPipelineCacheDX12::Reclaim( uint64_t nCompletedFence )
 			page.idleSinceFrame = m_nUploadFrame;
 		}
 		const int nMinPages = m_bVramFit ? 2 : kUploadMinPages;
-		if ( bTrimUploads && !page.drawPage && m_UploadPages.Count() > nMinPages && !page.used &&
+		const bool bExcess = page.drawPage && m_nDrawUploadPages > kDrawUploadRetainedPages;
+		const uint64_t nIdleFrames = bExcess ? kDrawUploadExcessIdleFrames : kUploadIdleFrames;
+		if ( bTrimUploads && ( bExcess || !page.drawPage ) && m_UploadPages.Count() > nMinPages && !page.used &&
 		    page.fence <= nCompletedFence && page.idleSinceFrame != ~0ull && m_nUploadFrame >= page.idleSinceFrame &&
-		    m_nUploadFrame - page.idleSinceFrame >= kUploadIdleFrames )
+		    m_nUploadFrame - page.idleSinceFrame >= nIdleFrames )
 		{
 			const uint64_t nBufferBytes = static_cast<uint64_t>( page.capacity ) + kConstantBufferMaxBytes;
 			page.resource->Unmap( 0, nullptr );
@@ -1311,6 +1313,8 @@ void CPipelineCacheDX12::Reclaim( uint64_t nCompletedFence )
 			--m_Stats.uploadPoolPages;
 			m_Stats.uploadPoolCapacityBytes -= page.capacity;
 			m_Stats.uploadPoolBufferBytes -= nBufferBytes;
+			if ( page.drawPage )
+				m_nDrawUploadHighWater = --m_nDrawUploadPages;
 			m_UploadPages.Remove( i );
 		}
 	}
@@ -1593,6 +1597,7 @@ bool CPipelineCacheDX12::EnqueueAsync( std::shared_ptr<PipelineRequest> request 
 			return false;
 	}
 	m_AsyncQueue.push_back( std::move( request ) );
+	m_nAsyncPending.fetch_add( 1, std::memory_order_relaxed );
 	m_AsyncWake.notify_one();
 	return true;
 }
@@ -1643,6 +1648,7 @@ void CPipelineCacheDX12::AsyncWorker()
 		if ( delay > 0 )
 			Sleep( DWORD( delay ) );
 		request->Resolve();
+		m_nAsyncPending.fetch_sub( 1, std::memory_order_relaxed );
 	}
 }
 
@@ -1658,6 +1664,7 @@ void CPipelineCacheDX12::StopAsync()
 	std::lock_guard<std::mutex> lock( m_AsyncMutex );
 	m_AsyncWorkers.clear();
 	m_AsyncQueue.clear();
+	m_nAsyncPending.store( 0, std::memory_order_relaxed );
 	m_bAsyncStop = false;
 }
 

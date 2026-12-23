@@ -396,6 +396,7 @@ BEGIN
         MENUITEM "3D &Filled Polygons",         ID_VIEW_3DPOLYGON
         MENUITEM "3D &Textured Polygons",       ID_VIEW_3DTEXTURED
         MENUITEM "3D &Shaded Textured Polygons", ID_VIEW_3DTEXTURED_SHADED
+        MENUITEM "3D Lighting &Preview",        ID_VIEW_LIGHTINGPREVIEW
         MENUITEM SEPARATOR
         MENUITEM "&Center Views on Selection\tCtrl+E", ID_VIEW_CENTERONSELECTION
         MENUITEM "Center &3D Views on Selection", ID_VIEW_CENTER3DVIEWSONSELECTION
@@ -603,6 +604,7 @@ BEGIN
         MENUITEM "3D &Flat",                    ID_VIEW_3DPOLYGON
         MENUITEM "3D &Textured",                ID_VIEW_3DTEXTURED
         MENUITEM "3D &Shaded Textured Polygons", ID_VIEW_3DTEXTURED_SHADED
+        MENUITEM "3D Lighting &Preview",        ID_VIEW_LIGHTINGPREVIEW
         MENUITEM "3D &Lightmap Grid",           ID_VIEW_3DLIGHTMAP_GRID
         MENUITEM "3D &Smooth",                  ID_VIEW_3DSMOOTH
     END
@@ -1086,11 +1088,10 @@ BEGIN
     CONTROL         "No",IDC_VIS0,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,14,67,25,10
     CONTROL         "Normal",IDC_VIS1,"Button",BS_AUTORADIOBUTTON,14,80,38,10
     CONTROL         "Fast",IDC_VIS2,"Button",BS_AUTORADIOBUTTON,14,93,29,10
-    GROUPBOX        "Run RAD",IDC_STATIC,7,113,178,51,WS_GROUP
+    GROUPBOX        "Build lighting (vrad_restir)",IDC_STATIC,7,113,178,51,WS_GROUP
     CONTROL         "No",IDC_RAD0,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,14,123,25,10
     CONTROL         "Normal",IDC_RAD1,"Button",BS_AUTORADIOBUTTON,14,136,38,10
     CONTROL         "Fast",IDC_RAD2,"Button",BS_AUTORADIOBUTTON,14,149,32,10
-    CONTROL         "HDR",IDC_RAD_HDR,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,144,121,32,10
     CONTROL         "Don't run the game after compiling",IDC_NOGAME,"Button",BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP,7,171,123,10
     LTEXT           "Additional game parameters:",IDC_STATIC,7,199,109,8
     EDITTEXT        IDC_QUAKEPARMS,7,210,178,14,ES_AUTOHSCROLL
@@ -1715,7 +1716,7 @@ BEGIN
     COMBOBOX        IDC_CONFIGURATIONS,8,18,173,79,CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "&Edit",IDC_EDITCONFIGS,183,18,50,14
     LTEXT           "&Game Data files:",IDC_STATIC,8,33,53,8
-    LISTBOX         IDC_DATAFILES,8,42,172,29,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    LISTBOX         IDC_DATAFILES,8,42,172,29,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "&Add",IDC_GDFILE_ADD,183,41,24,14
     PUSHBUTTON      "E&dit",IDC_GDFILE_EDIT,210,41,23,14
     PUSHBUTTON      "&Remove",IDC_GDFILE_REMOVE,183,57,50,14
@@ -3233,7 +3234,7 @@ END
 
 STRINGTABLE
 BEGIN
-    AFX_IDS_APP_TITLE       "Hammer"
+    AFX_IDS_APP_TITLE       "Hammer (slop-engine)"
     AFX_IDS_IDLEMESSAGE     "For Help, press F1"
     AFX_IDS_HELPMODEMESSAGE "Select an object on which to get Help"
 END
@@ -3586,6 +3587,7 @@ BEGIN
     IDS_HIDDEN_ILLEGALLY    "Illegally hidden object"
     IDS_KILL_INPUT_RACE_CONDITION "Kill input race condition"
     IDS_BAD_OVERLAY         "Overlay with no assigned faces"
+    IDS_MULTIPLE_SUNS       "Extra light_environment"
 END
 
 STRINGTABLE
@@ -3632,6 +3634,7 @@ BEGIN
     IDS_KILL_INPUT_RACE_CONDITION_DESC 
                             "A Kill input is being sent to an entity with the same delay as another input. This could result in the two inputs arriving out of order. This is fixed by delaying the Kill input."
     IDS_DAB_OVERLAY_DESC    "An overlay object was found that has not been assigned to any faces.  Fixing this error deletes the offending overlay."
+    IDS_MULTIPLE_SUNS_DESC  "Only the first light_environment lights the map; this one is ignored. Fixing the error deletes it."
 END
 
 STRINGTABLE

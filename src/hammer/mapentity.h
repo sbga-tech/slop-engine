@@ -26,7 +26,6 @@ enum LogicalConnection_t
 int CompareEntityNames(const char *szName1, const char *szName2);
 
 #define ENTITY_FLAG_IS_LIGHT			1
-#define ENTITY_FLAG_SHOW_IN_LPREVIEW2	2
 #define ENTITY_FLAG_IS_INSTANCE			4
 
 
@@ -65,11 +64,6 @@ public:
 
 	bool NameMatches(const char *szName) const;
 	bool ClassNameMatches(const char *szName) const;
-
-	virtual bool ShouldAppearInRaytracedLightingPreview(void)
-	{
-		return ( m_EntityTypeFlags & ENTITY_FLAG_SHOW_IN_LPREVIEW2 ) != 0;
-	}
 
 	static inline void ShowDotACamera(bool bShow) { s_bShowDotACamera = bShow; }
 	static inline bool GetShowDotACamera(void) { return s_bShowDotACamera; }

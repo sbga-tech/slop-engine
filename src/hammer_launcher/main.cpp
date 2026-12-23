@@ -21,7 +21,7 @@
 #include "vgui/isurface.h"
 #include "inputsystem/iinputsystem.h"
 #include "tier0/icommandline.h"
-#include "SteamWriteMinidump.h"
+#include "steam/steam_api.h"
 #include "p4lib/ip4.h"
 
 //-----------------------------------------------------------------------------
@@ -37,7 +37,7 @@ struct _EXCEPTION_POINTERS * pExceptionInfo
 	)
 {
 	// TODO: dynamically set the minidump comment from contextual info about the crash (i.e current VPROF node)?
-	SteamWriteMiniDumpUsingExceptionInfoWithBuildId( uStructuredExceptionCode, pExceptionInfo, 0 );
+	SteamAPI_WriteMiniDump( uStructuredExceptionCode, pExceptionInfo, 0 );
 }
 
 
@@ -127,7 +127,7 @@ bool CHammerApp::Create()
 		{ "", "" }	// Required to terminate the list
 	};
 
-	if ( !AddSystems( CommandLine()->FindParm( "-nop4" ) ? appSystemsNoP4 : appSystems ) ) 
+	if ( !AddSystems( CommandLine()->FindParm( "-p4" ) ? appSystems : appSystemsNoP4 ) ) 
 		return false;
 
 	// Connect to interfaces loaded in AddSystems that we need locally
@@ -138,7 +138,7 @@ bool CHammerApp::Create()
 	g_p4 = ( IP4 * )FindSystem( P4_INTERFACE_VERSION );
 
 	// This has to be done before connection.
-	g_pMaterialSystem->SetShaderAPI( "shaderapidx9.dll" );
+	g_pMaterialSystem->SetShaderAPI( "shaderapidx12.dll" );
 
 	return true;
 }
@@ -204,6 +204,16 @@ bool CHammerApp::PreInit( )
 		FileSystem_AddSearchPath_Platform( fsInfo.m_pFileSystem, steamInfo.m_GameInfoPath );
 
 	} while (!bDone);
+
+	// Before any system's Init: studiorender and VGUI load materials and schemes there, and keep what they failed to find.
+	CFSSearchPathsInit searchPaths;
+	searchPaths.m_pFileSystem = g_pFileSystem;
+	searchPaths.m_pDirectoryName = g_pHammer->GetDefaultModFullPath();
+	if ( FileSystem_LoadSearchPaths( searchPaths ) != FS_OK )
+	{
+		MessageBox( NULL, FileSystem_GetLastErrorString(), "Unable to load search paths", MB_OK );
+		return false;
+	}
 
 	// Required to run through the editor
 	g_pMaterialSystem->EnableEditorMaterials();

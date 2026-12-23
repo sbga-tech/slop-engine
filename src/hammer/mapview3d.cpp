@@ -39,6 +39,7 @@
 #include "engine_launcher_api.h"
 #include "vgui/Cursor.h"
 #include "ToolCamera.h"
+#include "lightpreview.h"
 #include "HammerVGui.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -109,7 +110,6 @@ BEGIN_MESSAGE_MAP(CMapView3D, CView)
 	ON_COMMAND(ID_VIEW_3DTEXTURED, OnView3dTextured)
 	ON_COMMAND(ID_VIEW_3DLIGHTMAP_GRID, OnView3dLightmapGrid)
 	ON_COMMAND(ID_VIEW_LIGHTINGPREVIEW, OnView3dLightingPreview)
-	ON_COMMAND(ID_VIEW_LIGHTINGPREVIEW_RAYTRACED, OnView3dLightingPreviewRayTraced)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -130,7 +130,6 @@ CMapView3D::CMapView3D(void)
 	m_fVerticalSpeed = 0;
 
 	m_pwndTitle = NULL;
-	m_bLightingPreview = false;
 
 	m_bMouseLook = false;
 	m_bStrafing = false;
@@ -138,8 +137,6 @@ CMapView3D::CMapView3D(void)
 
 	m_ptLastMouseMovement.x = 0;
 	m_ptLastMouseMovement.y = 0;
-
-	m_nLastRaytracedBitmapRenderTimeStamp = -1;
 
 	m_bCameraPosChanged = false;
 	m_bClippingChanged = false;
@@ -228,7 +225,6 @@ void CMapView3D::SetDrawType(DrawType_t eDrawType)
 		m_pwndTitle->SetTitle("camera");
 	}
 
-	m_bLightingPreview = false;
 	switch (eDrawType)
 	{
 		case VIEW3D_WIREFRAME:
@@ -260,18 +256,12 @@ void CMapView3D::SetDrawType(DrawType_t eDrawType)
 			break;
 		}
 
-		case VIEW3D_LIGHTING_PREVIEW2:
+		case VIEW3D_LIGHTING_PREVIEW:
 		{
-			eRenderMode = RENDER_MODE_LIGHT_PREVIEW2;
+			eRenderMode = RENDER_MODE_LIGHT_PREVIEW;
 			break;
 		}
 		
-		case VIEW3D_LIGHTING_PREVIEW_RAYTRACED:
-		{
-			eRenderMode = RENDER_MODE_LIGHT_PREVIEW_RAYTRACED;
-			break;
-		}
-
 		case VIEW3D_SMOOTHING_GROUP:
 		{
 			CMainFrame *pMainFrame = GetMainWnd();
@@ -337,7 +327,6 @@ void CMapView3D::SetDrawType(DrawType_t eDrawType)
 	if (m_pRender != NULL)
 	{
 		m_pRender->SetDefaultRenderMode(eRenderMode);
-		m_pRender->SetInLightingPreview( m_bLightingPreview );
 
 		// Somehow, this drop down box screws up MFC's notion
 		// of what we're supposed to be updating. This is a workaround.
@@ -386,7 +375,7 @@ void CMapView3D::Dump(CDumpContext& dc) const
 // Purpose: 
 // Input  : nIDEvent - 
 //-----------------------------------------------------------------------------
-void CMapView3D::OnTimer(UINT nIDEvent) 
+void CMapView3D::OnTimer(UINT_PTR nIDEvent) 
 {
 	static bool s_bPicking = false; // picking mutex
 
@@ -1030,12 +1019,7 @@ void CMapView3D::OnView3dLightmapGrid(void)
 //-----------------------------------------------------------------------------
 void CMapView3D::OnView3dLightingPreview(void)
 {
-	SetDrawType(VIEW3D_LIGHTING_PREVIEW2);
-}
-
-void CMapView3D::OnView3dLightingPreviewRayTraced(void)
-{
-	SetDrawType(VIEW3D_LIGHTING_PREVIEW_RAYTRACED);
+	SetDrawType(VIEW3D_LIGHTING_PREVIEW);
 }
 
 //-----------------------------------------------------------------------------
@@ -1101,6 +1085,15 @@ void CMapView3D::RenderView()
 }
 
 
+bool CMapView3D::RenderForCapture( const Render3DCaptureOptions &options )
+{
+	if ( !m_pRender || !GetMapDoc()->GetMapWorld() )
+		return false;
+	m_pRender->RenderForCapture( options );
+	return true;
+}
+
+
 void CMapView3D::RenderView2( bool bRenderingOverEngine )
 {
 	Render( bRenderingOverEngine );
@@ -1112,26 +1105,17 @@ void CMapView3D::RenderView2( bool bRenderingOverEngine )
 //-----------------------------------------------------------------------------
 bool CMapView3D::ShouldRender()
 {
-	if ( m_eDrawType == VIEW3D_LIGHTING_PREVIEW_RAYTRACED )
+	if ( Options.view3d.bAnimateModels )
 	{
-		// check if we have new results from lpreview thread
-// 		if ( m_nLastRaytracedBitmapRenderTimeStamp != 
-// 			 GetUpdateCounter( EVTYPE_BITMAP_RECEIVED_FROM_LPREVIEW ) )
-// 			return true;
-	}
-	else
-	{
-		// don't animate ray traced displays
-		if ( Options.view3d.bAnimateModels )
+		DWORD dwTimeElapsed = timeGetTime() - m_dwTimeLastRender;
+
+		if ( (dwTimeElapsed/1000.0f) > 1.0f/20.0f)
 		{
-			DWORD dwTimeElapsed = timeGetTime() - m_dwTimeLastRender;
-			
-			if ( (dwTimeElapsed/1000.0f) > 1.0f/20.0f)
-			{
-				m_bUpdateView = true;
-			}
+			m_bUpdateView = true;
 		}
 	}
+	if ( m_eDrawType == VIEW3D_LIGHTING_PREVIEW && LightPreview::NeedsRedraw() )
+		m_bUpdateView = true;
 	return CMapView::ShouldRender();
 }
 

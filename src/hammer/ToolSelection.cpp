@@ -386,7 +386,7 @@ void Selection3D::RenderTool2D(CRender2D *pRender)
 			CMapClass *pobj = (CUtlReference< CMapClass >)pSelList->Element(i);
 			
 			DrawObject(pobj, pRender);
-			pobj->EnumChildren((ENUMMAPCHILDRENPROC)DrawObject, (DWORD)pRender);
+			pobj->EnumChildren((ENUMMAPCHILDRENPROC)DrawObject, (uintp)pRender);
 		}
 
 		pRender->EndLocalTransfrom();
@@ -423,7 +423,7 @@ void Selection3D::RenderToolLogical( CRender2D *pRender )
 			CMapClass *pobj = (CUtlReference< CMapClass>)pSelList->Element(i);
 			
 			DrawObjectLogical(pobj, pRender);
-			pobj->EnumChildren((ENUMMAPCHILDRENPROC)DrawObjectLogical, (DWORD)pRender);
+			pobj->EnumChildren((ENUMMAPCHILDRENPROC)DrawObjectLogical, (uintp)pRender);
 		}
 
 		pRender->EndLocalTransfrom();
@@ -493,7 +493,7 @@ void Selection3D::RenderTool3D(CRender3D *pRender)
 			CMapClass *pobj = (CUtlReference< CMapClass>)pSelList->Element(i);
 
 			DrawObject(pobj, pRender);
-			pobj->EnumChildren((ENUMMAPCHILDRENPROC)DrawObject, (DWORD)pRender);
+			pobj->EnumChildren((ENUMMAPCHILDRENPROC)DrawObject, (uintp)pRender);
 		}
 
 		pRender->EndLocalTransfrom();

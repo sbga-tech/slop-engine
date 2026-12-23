@@ -392,6 +392,16 @@ void CTextureBar::SelectTexture(LPCSTR pszTextureName)
 }
 
 
+bool CTextureBar::SelectTexture(IEditorTexture *pTexture)
+{
+	if (!m_TextureList.GetSafeHwnd())
+		return false;
+	m_TextureList.AddMRU(pTexture);
+	UpdateTexture();
+	return true;
+}
+
+
 //-----------------------------------------------------------------------------
 // This class renders a given IEditorTexture in its OnPaint handler. It is used in the
 // texture Find/Replace dialog, the Face Properties dialog, and the texture bar.
