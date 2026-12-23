@@ -1,0 +1,68 @@
+Slop Engine Source-Available Non-Commercial License
+Version 1.0 · 2026-12-24
+Copyright (C) 2026 GEEKiDoS
+Contact: geek_ds@foxmail.com
+
+This is NOT an open-source license as defined by the Open Source Initiative: it restricts commercial use and the public release of modifications. The source is published for transparency, study, and non-commercial use.
+
+1. Definitions
+
+"Software": the original source code, shaders, tools, assets, and modifications authored for Slop Engine in this repository, excluding Upstream Components and Third-Party Components (each defined below).
+
+"You": any individual or entity exercising rights under this License.
+
+"Commercial Use": any use primarily intended for or directed toward commercial advantage or monetary compensation. This includes, without limitation, selling or reselling the Software (in source or compiled form); bundling or incorporating it into a paid product, game, repack, or service; distributing it behind a paywall, paid group, paid download link, or required donation; offering paid hosting, deployment, compilation, integration, or operation services based on the Software; or running it to operate a server or service that charges fees, sells VIP or gameplay perks, requires paid sponsorship for access, or generates advertising revenue. Recording, streaming, or publishing gameplay footage, benchmarks, reviews, or technical demonstrations of the Software on ad-supported or creator-monetized platforms is NOT Commercial Use, provided You do not sell or monetize access to the Software itself. Any use that is not Commercial Use is "Non-Commercial".
+
+"Upstream Components": source code, headers, tools, libraries, and assets derived from the upstream Source Engine present in or required by this repository.
+
+"Third-Party Components": any other third-party libraries, SDKs, redistributable binaries, shaders, tools, or assets included in or referenced by this repository (including both open-source libraries and proprietary vendor SDKs).
+
+2. Grant
+
+Subject to the conditions and restrictions below, the copyright holder grants You a worldwide, royalty-free, non-exclusive, non-transferable, revocable license to:
+
+(a) view and study the Software;
+(b) compile, use, and run the Software for personal or other Non-Commercial purposes;
+(c) modify the Software for Your own Non-Commercial use;
+(d) redistribute the Software (in source or compiled form) under the conditions in Section 3.
+
+Maps, add-ons, .light files, and other content You author or bake using the Software's tools are not subject to this License solely by virtue of being created with those tools, provided they do not include or redistribute the Software.
+
+3. Redistribution Conditions
+
+You may redistribute the Software (modified or unmodified) ONLY if ALL of the following are met:
+
+(a) it is Non-Commercial;
+(b) the complete text of this License is included;
+(c) all copyright, attribution, and license notices are retained unaltered;
+(d) PUBLIC release or distribution of a modified or derivative version requires the prior written permission of the copyright holder. Private, non-public modifications for Your own Non-Commercial use — as well as a public source fork maintained solely to submit pull requests to the official repository (without publishing standalone releases or binaries) — are permitted.
+
+4. Restrictions
+
+(a) Commercial Use of the Software in any form is PROHIBITED without the prior written authorization of the copyright holder.
+(b) You may not develop, publish, or distribute another project, engine fork, or product based on the Software without the prior written authorization of the copyright holder (excluding a source fork maintained solely to submit pull requests to the official repository as permitted in Section 3(d)).
+(c) You may not remove, obscure, or alter any copyright, attribution, license, or notice.
+
+5. Contributions
+
+By submitting any patch, pull request, or other contribution to the official repository, You grant the copyright holder a perpetual, worldwide, irrevocable, royalty-free, non-exclusive license to use, modify, reproduce, distribute, and relicense Your contribution under this License or any other terms (including commercial licenses), and You represent that You have the legal right to grant this license.
+
+6. Additional Permissions
+
+Any use not granted by this License — including Commercial Use and the public release of modified or derivative works — requires prior written permission from the copyright holder.
+
+7. Upstream and Third-Party Components
+
+This License applies solely to the Software as defined in Section 1 and does not grant, expand, or supersede any rights in Upstream Components or Third-Party Components. Upstream Components and Third-Party Components retain their own original copyrights and licenses, which exclusively govern those parts. You are solely responsible for complying with all applicable upstream and third-party terms.
+
+8. Termination
+
+Any breach of this License automatically terminates the rights granted to You under it.
+
+9. Disclaimer
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+10. Severability
+
+If any provision of this License is held invalid or unenforceable under applicable law, that provision shall be enforced to the maximum extent permitted, and the remaining provisions shall remain in full force and effect.
