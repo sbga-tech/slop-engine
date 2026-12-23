@@ -50,6 +50,7 @@ struct ShadowMapSceneCaster_t
 	bool rigid; // Current chart's unchanged certified subset, not mere geometric rigidity.
 	bool culled; // Current chart: no receiver of the frame can show its shadow.
 	int skyRegion; // cached origin region; compared with the receiver's sealed sky region for sun-chart exemption
+	const model_t *standardRigidStudio = nullptr; // Model certified for standard rigid studio submission.
 };
 
 enum ShadowMapDynamicLayer_t
@@ -67,12 +68,22 @@ enum ShadowMapDepthFootprintFullReason_t
 	SHADOWMAP_FOOTPRINT_INVALID_BOUNDS = 32, SHADOWMAP_FOOTPRINT_QUEUED_ROPE = 64
 };
 
+// Main-thread coverage of independent overlay draws. A set cell includes every pixel of the
+// projected bounds in that cell; touching the corners of a chart need not dirty its middle.
+struct ShadowMapDepthMask_t
+{
+	enum { kSide = 16 };
+	uint16 rows[kSide];
+	void Include( int size, int left, int top, int right, int bottom );
+};
+
 // Synchronous feedback from the actual overlay draw; coordinates are chart-local. An empty rectangle wrote no pixels.
 // A vertex behind the light is clipped to the near plane with its triangle or bounds; it does not expand the whole
 // chart. Unknown geometry is full.
 struct ShadowMapDepthFootprint_t
 {
 	void Reset( const float *clip, int chartSize );
+	void Include( const ShadowMapDepthFootprint_t &projected );
 	void AddPoint( const Vector &worldPoint );
 	void AddBounds( const Vector &worldMins, const Vector &worldMaxs );
 	void AddTriangle( const Vector &a, const Vector &b, const Vector &c );
@@ -81,6 +92,7 @@ struct ShadowMapDepthFootprint_t
 	const float *matrix;
 	int size, x0, y0, x1, y1;
 	bool full;
+	ShadowMapDepthMask_t *mask;
 	uint32 reasons;
 };
 
@@ -134,6 +146,8 @@ struct ShadowMapDepthScene_t
 	IMatCasterDX12 *casterDraw;
 	ITexture *target;
 	int x, y, size;
+	// Optional sub-viewport of the full chart. The sky texture still uses chart-relative coordinates.
+	int stripX = 0, stripY = 0, stripWidth = 0, stripHeight = 0;
 	bool clear, drawWorld, drawStatic, drawDynamic, drawDetail, orientedDetail, instanceCasters;
 	ShadowMapDynamicLayer_t dynamicLayer;
 	uint32 *overlayCasterDraws;

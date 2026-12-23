@@ -42,7 +42,8 @@ static const float VOLUME_NOISE_FRAME = 5.588238; // texels of IGN offset per no
 float Volume_Phase( float g, float mu )
 {
 	float g2 = g * g;
-	return ( 1.0 - g2 ) / ( 4.0 * VOLUME_PI * pow( max( 1.0 + g2 - 2.0 * g * mu, 1e-4 ), 1.5 ) );
+	float base = max( 1.0 + g2 - 2.0 * g * mu, 1e-4 );
+	return ( 1.0 - g2 ) / ( 4.0 * VOLUME_PI * base * sqrt( base ) );
 }
 
 // Interleaved gradient noise (Jimenez 2014) of a texel coordinate, [0, 1).
@@ -66,6 +67,93 @@ bool Volume_SphereSegment( float3 eye, float3 D, float3 center, float radius, in
 		hit = b > a;
 	}
 	return hit;
+}
+
+// Clip the *indices*, not the march segment: moving a/b would move every surviving jittered sample.
+// A half-space over the segment is affine; pad before finding the crossing and keep its boundary bin.
+bool Volume_ClipSamplePlane( float a, float b, float pad, inout float2 span )
+{
+	a += pad;
+	b += pad;
+	if ( a < 0.0 )
+	{
+		if ( b < 0.0 ) return false;
+		span.x = max( span.x, a / ( a - b ) );
+	}
+	else if ( b < 0.0 )
+	{
+		span.y = min( span.y, a / ( a - b ) );
+	}
+	return span.x <= span.y;
+}
+
+uint2 Volume_SampleSpan( float2 span, uint steps )
+{
+	float2 indices = span * float( steps );
+	return uint2( floor( indices.x ), min( floor( indices.y ) + 1.0, float( steps ) ) );
+}
+
+uint2 Volume_ProjectedSamples( float4 start, float4 stepClip, uint steps )
+{
+	float4 extent = stepClip * float( steps );
+	float4 end = start + extent;
+	float4 scale = abs( start ) + abs( extent );
+	float pad = 1e-6 * max( 1.0, max( max( scale.x, scale.y ), max( scale.z, scale.w ) ) );
+	float2 span = float2( 0.0, 1.0 );
+	if ( !Volume_ClipSamplePlane( start.w, end.w, pad, span ) ) return 0u;
+	float3 startHigh = start.www - start.xyz;
+	float3 endHigh = end.www - end.xyz;
+	[unroll] for ( uint axis = 0; axis < 3; ++axis )
+	{
+		if ( !Volume_ClipSamplePlane( start[axis], end[axis], pad, span ) ) return 0u;
+		if ( !Volume_ClipSamplePlane( startHigh[axis], endHigh[axis], pad, span ) )
+			return 0u;
+	}
+	return Volume_SampleSpan( span, steps );
+}
+
+uint2 Volume_SpotSamples( float3 eye, float3 D, float a, float b, float3 origin, float4 axisOuter, uint steps )
+{
+	// Circumscribe the cone with planes parallel to its axis in the two radial directions.
+	// The first radial direction follows the ray, the other is constant along it. This bounds
+	// both ends of a transverse beam crossing without changing any sample positions.
+	float3 axis = axisOuter.xyz;
+	float3 across = cross( axis, D );
+	float norm2 = dot( across, across );
+	float axis2 = dot( axis, axis );
+	if ( norm2 < 1e-6 || axis2 < 1e-6 ) return uint2( 0u, steps );
+	across *= rsqrt( norm2 );
+	axis *= rsqrt( axis2 );
+	float3 along = cross( across, axis );
+	float cosine = max( 0.0, axisOuter.w * rsqrt( axis2 ) - 1e-5 );
+	float sine = sqrt( saturate( 1.0 - cosine * cosine ) );
+	float3 v = eye - origin;
+	float2 axial = dot( v, axis ) + float2( a, b ) * dot( D, axis );
+	float2 radial = ( dot( v, along ) + float2( a, b ) * dot( D, along ) ) * cosine;
+	float transverse = abs( dot( v, across ) ) * cosine;
+	float pad = 1e-5 * ( 1.0 + dot( abs( eye ) + abs( origin ), 1.0 ) + b );
+	float2 reach = axial * sine;
+	float2 span = float2( 0.0, 1.0 );
+	if ( !Volume_ClipSamplePlane( reach.x - transverse, reach.y - transverse, pad, span ) ||
+		!Volume_ClipSamplePlane( reach.x + radial.x, reach.y + radial.y, pad, span ) ||
+		!Volume_ClipSamplePlane( reach.x - radial.x, reach.y - radial.y, pad, span ) ) return 0u;
+	return Volume_SampleSpan( span, steps );
+}
+
+PBRLightCull Volume_TileCull( uint2 tile, float3 eye, float3 D, float rayLimit )
+{
+	PBRLightCull cull = { 0u, cShadowView1.z - 1u, ( tile.y * cShadowView1.x + tile.x ) * cSunIdentity.z };
+	// Never use the bin's *first* record: the ray also visits all earlier bins. Its last record is a
+	// prefix bound on the sorted sphere-near keys. An empty bin doesn't publish that bound.
+	[branch] if ( cSunIdentity.z > 1u )
+	{
+		float forwardLimit = max( 0.0, dot( eye - cEyePosition.xyz, cViewForward.xyz ) +
+			max( 0.0, dot( D, cViewForward.xyz ) * rayLimit ) );
+		uint bin = min( uint( ( forwardLimit + 0.25 ) * asfloat( cSunIdentity.w ) ), PBR_LIGHT_ZBIN_COUNT - 1u );
+		uint range = g_LightZBins[bin];
+		if ( ( range & 0xffffu ) != 0xffffu ) cull.last = range >> 16u;
+	}
+	return cull;
 }
 
 // SunProjection builds every cascade and the static chart with BuildOrtho: clip.w is exactly 1, and the
@@ -151,12 +239,31 @@ float Volume_SunVisibility( VolumeSunRays rays, float sampleIndex, float2 cascad
 		const uint mapIndex = entry == 0 ? map0 : entry == 1 ? map1 : 4;
 		const float weight = entry == 0 ? weight0 : entry == 1 ? weight1 : staticWeight;
 		if ( weight <= 0.0 ) continue;
+		if ( entry < 2 && mapIndex == 4 ) { staticWeight += weight; continue; }
 		float3 clip = Volume_SunClip( rays, mapIndex, sampleIndex );
 		const bool valid = Volume_SunMapValid( mapIndex, clip );
-		if ( entry < 2 && ( mapIndex == 4 || !valid ) ) { staticWeight += weight; continue; }
+		if ( entry < 2 && !valid ) { staticWeight += weight; continue; }
 		visibility += weight * ( valid ? Volume_SunPCF( mapIndex, clip, cascadeTexel, staticTexel ) : 1.0 );
 	}
 	return visibility;
+}
+
+// All chart coordinates are affine in the sample index. Prove that the whole ray is in the core
+// and (for cascade 0) fully inside the unblended square before omitting selection and split blending.
+bool Volume_SunOwnsRay( VolumeSunRay ray, uint mapIndex, uint steps )
+{
+	float3 end = ray.start + ray.step * float( steps );
+	uint size = mapIndex == 0u ? cCascadeRects[0].z : cStaticSunRect.z;
+	float4 depth = cShadowDepthRecords[mapIndex];
+	if ( !ShadowMap_SunSlotInitialized( mapIndex ) || depth.y <= depth.x || depth.z <= 0.0 ||
+		size <= 2u * DX12_SHADOW_GUARD_TEXELS )
+		return false;
+
+	const float pad = 1e-4;
+	float limit = 1.0 - 2.0 * float( DX12_SHADOW_GUARD_TEXELS ) / float( size );
+	if ( mapIndex == 0u ) limit *= 1.0 - 2.0 * DX12_SUN_CSM_SPLIT_LERP_RANGE;
+	return all( max( abs( ray.start.xy ), abs( end.xy ) ) < limit - pad ) &&
+		min( ray.start.z, end.z ) > pad && max( ray.start.z, end.z ) < 1.0 - pad;
 }
 
 
@@ -231,7 +338,10 @@ PS_OUTPUT main( PS_INPUT i )
 	float beamScatter = cVolumeBeamMedium.x * cVolumeBeamMedium.y;
 	float localLimit = min( opaqueDistance, cVolumeMedium.w );
 	const bool editorPreview = ShadowMap_EditorPreview();
-	[branch] if ( ( localScatter > 0.0 || beamScatter > 0.0 ) && localLimit > 0.0 )
+	// The march does not need temporal history flags. Its outputScale.yzw carries the first
+	// word of volume-enabled lights and the exclusive last word, computed once per view.
+	uint wordCount = uint( cVolumeOutputScale.w );
+	[branch] if ( wordCount && ( localScatter > 0.0 || beamScatter > 0.0 ) && localLimit > 0.0 )
 	{
 		const uint tilesX = cShadowView1.x, tilesY = cShadowView1.y;
 		[branch] if ( tilesX > 0u && tilesY > 0u && cSunIdentity.z > 0u && cShadowView1.z > 0u )
@@ -239,26 +349,26 @@ PS_OUTPUT main( PS_INPUT i )
 			const uint2 tile = uint2( max( ( center - cShadowViewport.xy ) * ( 1.0 / DX12_SHADOW_TILE_PIXELS ), 0.0 ) );
 			[branch] if ( tile.x < tilesX && tile.y < tilesY )
 			{
-				const uint tileBase = ( tile.y * tilesX + tile.x ) * cSunIdentity.z;
-				[loop] for ( uint word = 0; word < cSunIdentity.z; ++word )
+				PBRLightCull cull = Volume_TileCull( tile, eye, D, localLimit );
+				const uint firstMask = uint( cVolumeOutputScale.y ) | ( uint( cVolumeOutputScale.z ) << 16u );
+				const uint lastWord = min( wordCount - 1u, PBR_LightCullLastWord( cull ) );
+				[loop] for ( uint word = 0; word <= lastWord; ++word )
 				{
-					uint bits = g_LightTileWords[tileBase + word];
+					uint bits = PBR_LightCullWord( cull, word );
+					if ( word == 0u ) bits &= firstMask;
 					[loop] while ( bits != 0u )
 					{
 						const uint index = ( word << 5u ) + firstbitlow( bits );
 						bits &= bits - 1u;
+						uint slots = g_LightRecords[index].slots;
+						if ( ( slots & PBR_LIGHT_SLOT_VOLUMETRIC ) == 0u ) continue;
+						const bool projected = ( slots & PBR_LIGHT_SLOT_PROJECTED ) != 0u;
+						float lightScatter = ( slots & PBR_LIGHT_SLOT_VOLUMETRIC_BEAM ) != 0 ? beamScatter : localScatter;
+						if ( lightScatter <= 0.0 || ( projected && localScatter <= 0.0 ) ) continue;
 						PBRLightRecord light;
+						light.slots = slots;
 						light.originRadius = g_LightRecords[index].originRadius;
-						light.axisOuter = g_LightRecords[index].axisOuter;
-						light.radianceInner = g_LightRecords[index].radianceInner;
-						light.attenuationExp = g_LightRecords[index].attenuationExp;
 						light.capFade = g_LightRecords[index].capFade;
-						light.slots = g_LightRecords[index].slots;
-						if ( ( light.slots & PBR_LIGHT_SLOT_VOLUMETRIC ) == 0 )
-							continue;
-						float lightScatter = ( light.slots & PBR_LIGHT_SLOT_VOLUMETRIC_BEAM ) != 0 ? beamScatter : localScatter;
-						if ( lightScatter <= 0.0 )
-							continue;
 						// Finite influence sphere: cull radius and/or hard fade end; an unbounded light uses the whole interval.
 						float radius = light.originRadius.w > 0.0 ? light.originRadius.w : 0.0;
 						if ( light.capFade.z > light.capFade.y ) radius = radius > 0.0 ? min( radius, light.capFade.z ) : light.capFade.z;
@@ -267,13 +377,22 @@ PS_OUTPUT main( PS_INPUT i )
 							continue;
 						float ds = ( b - a ) / float( steps );
 						float3 scattered = float3( 0.0, 0.0, 0.0 );
-						[branch] if ( ( light.slots & PBR_LIGHT_SLOT_PROJECTED ) != 0u )
+						[branch] if ( projected )
 						{
 							PBRSpotGpu spot = g_ProjectedLights[uint( light.capFade.y )];
 							float4 start = mul( spot.worldToTexture, float4( eye + D * a, 1.0 ) );
 							float4 stepClip = mul( spot.worldToTexture, float4( D * ds, 0.0 ) );
-							uint slot = PBR_LightOverlaySlot( light.slots );
-							[loop] for ( uint k = 0; k < steps; ++k )
+							uint2 samples = Volume_ProjectedSamples( start, stepClip, steps );
+							if ( samples.x >= samples.y ) continue;
+							uint slot = PBR_LightOverlaySlot( slots );
+							float2 workSize = 1.0;
+							[branch] if ( slot != PBR_LIGHT_SLOT_NONE )
+							{
+								uint width, height;
+								g_PbrWorkPage.GetDimensions( width, height );
+								workSize = float2( width, height );
+							}
+							[loop] for ( uint k = samples.x; k < samples.y; ++k )
 							{
 								float t = float( k ) + Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) +
 									VOLUME_NOISE_FRAME * float( noiseFrame ) );
@@ -288,10 +407,8 @@ PS_OUTPUT main( PS_INPUT i )
 								{
 									if ( PBR_ShadowSlotProject( slot, P, texelDepth ) )
 									{
-										uint width, height;
-										g_PbrWorkPage.GetDimensions( width, height );
 										visibility = g_PbrWorkPage.SampleCmpLevelZero( g_ShadowCmpSampler,
-											texelDepth.xy / float2( width, height ), texelDepth.z );
+											texelDepth.xy / workSize, texelDepth.z );
 									}
 								}
 								scattered += incident * ( visibility * Volume_Phase( cVolumeMedium.z, dot( L, D ) ) );
@@ -299,8 +416,16 @@ PS_OUTPUT main( PS_INPUT i )
 							delta += scattered * ( localScatter * ds );
 							continue;
 						}
-						const uint staticSlot = PBR_LightStaticSlot( light.slots );
-						const uint overlaySlot = PBR_LightOverlaySlot( light.slots );
+						light.radianceInner = g_LightRecords[index].radianceInner;
+						if ( !any( light.radianceInner.rgb != 0.0 ) ) continue;
+						light.axisOuter = g_LightRecords[index].axisOuter;
+						uint2 samples = uint2( 0u, steps );
+						if ( light.originRadius.w > 0.0 && light.axisOuter.w > 0.0 )
+							samples = Volume_SpotSamples( eye, D, a, b, light.originRadius.xyz, light.axisOuter, steps );
+						if ( samples.x >= samples.y ) continue;
+						light.attenuationExp = g_LightRecords[index].attenuationExp;
+						const uint staticSlot = PBR_LightStaticSlot( slots );
+						const uint overlaySlot = PBR_LightOverlaySlot( slots );
 						float overlayWeight = 0.0;
 						float2 workTexel = 0.0;
 						[branch] if ( overlaySlot != PBR_LIGHT_SLOT_NONE )
@@ -310,7 +435,12 @@ PS_OUTPUT main( PS_INPUT i )
 							g_PbrWorkPage.GetDimensions( width, height );
 							workTexel = rcp( float2( width, height ) );
 						}
-						[loop] for ( uint k = 0; k < steps; ++k )
+						// A spotlight has one immutable projection per chart, not a face lookup
+						// per sample. Specialize the loop so DXC can hoist its slot loads; cubes
+						// still select a new face at every world-space position.
+						[unroll] for ( uint cube = 0; cube < 2; ++cube )
+						[branch] if ( cube == uint( ( slots & PBR_LIGHT_SLOT_CUBE ) != 0u ) )
+						[loop] for ( uint k = samples.x; k < samples.y; ++k )
 						{
 							float sampleJitter = Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) + VOLUME_NOISE_FRAME * float( noiseFrame ) );
 							float3 P = eye + D * ( a + ( float( k ) + sampleJitter ) * ds );
@@ -322,7 +452,7 @@ PS_OUTPUT main( PS_INPUT i )
 							if ( !PBR_LightInCone( light.axisOuter, L, coneDot ) ) continue;
 							float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot, editorPreview );
 							if ( !any( radiance != 0.0 ) ) continue;
-							const uint face = PBR_LightSlotFace( light.slots, P - light.originRadius.xyz );
+							const uint face = cube ? PBR_LightSlotFace( slots, P - light.originRadius.xyz ) : 0u;
 							float visibility = 1.0;
 							[branch] if ( staticSlot != PBR_LIGHT_SLOT_NONE )
 							{
@@ -359,28 +489,50 @@ PS_OUTPUT main( PS_INPUT i )
 	float sunLimit = min( opaqueDistance, cVolumeSunMedium.w );
 	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 && cSunTravel.w > 0.0 )
 		sunLimit = min( sunLimit, cSunTravel.w );
-	[branch] if ( cVolumeControl.y != 0 && sunScatter > 0.0 && sunLimit > 0.0 && ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 )
+	[branch] if ( cVolumeControl.y != 0 && sunScatter > 0.0 && sunLimit > 0.0 &&
+		( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 && any( cSunRadiance.rgb != 0.0 ) )
 	{
 		float ds = sunLimit / float( steps );
 		float3 rayStep = D * ds;
-		VolumeSunRays rays;
-		rays.cascade0 = Volume_MakeSunRay( cSunWorldToClip[0], eye, rayStep );
-		rays.cascade1 = Volume_MakeSunRay( cSunWorldToClip[1], eye, rayStep );
-		rays.cascade2 = Volume_MakeSunRay( cSunWorldToClip[2], eye, rayStep );
-		rays.cascade3 = Volume_MakeSunRay( cSunWorldToClip[3], eye, rayStep );
-		rays.staticSun = Volume_MakeSunRay( cStaticSunWorldToClip, eye, rayStep );
-		uint cascadeWidth, cascadeHeight, staticWidth, staticHeight;
-		g_PbrCascadeAtlas.GetDimensions( cascadeWidth, cascadeHeight );
-		g_PbrStaticSun.GetDimensions( staticWidth, staticHeight );
-		float2 cascadeTexel = 1.0 / float2( cascadeWidth, cascadeHeight );
-		float2 staticTexel = 1.0 / float2( staticWidth, staticHeight );
 		float phase = Volume_Phase( cVolumeSunMedium.z, dot( normalize( -cSunTravel.xyz ), D ) );
-		float visibilitySum = 0.0;
-		[loop] for ( uint k = 0; k < steps; ++k )
+		const bool hasCascades = ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0;
+		const bool hasStatic = ShadowMap_SunSlotInitialized( 4u );
+		// With no chart the reference march adds exactly one for every stratum.
+		float visibilitySum = float( steps );
+		[branch] if ( ( cShadowView1.w & DX12_SHADOW_VIEW_UNSHADOWED ) == 0 && ( hasCascades || hasStatic ) )
 		{
-			float sampleJitter = Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) + VOLUME_NOISE_FRAME * float( noiseFrame ) );
-			float sampleIndex = float( k ) + sampleJitter;
-			visibilitySum += saturate( Volume_SunVisibility( rays, sampleIndex, cascadeTexel, staticTexel ) );
+			VolumeSunRays rays = (VolumeSunRays)0;
+			if ( hasStatic ) rays.staticSun = Volume_MakeSunRay( cStaticSunWorldToClip, eye, rayStep );
+			if ( hasCascades ) rays.cascade0 = Volume_MakeSunRay( cSunWorldToClip[0], eye, rayStep );
+			uint cascadeWidth, cascadeHeight, staticWidth, staticHeight;
+			g_PbrCascadeAtlas.GetDimensions( cascadeWidth, cascadeHeight );
+			g_PbrStaticSun.GetDimensions( staticWidth, staticHeight );
+			float2 cascadeTexel = 1.0 / float2( cascadeWidth, cascadeHeight );
+			float2 staticTexel = 1.0 / float2( staticWidth, staticHeight );
+			const bool singleCascade = hasCascades && Volume_SunOwnsRay( rays.cascade0, 0u, steps );
+			const bool singleStatic = !hasCascades && Volume_SunOwnsRay( rays.staticSun, 4u, steps );
+			if ( hasCascades && !singleCascade )
+			{
+				rays.cascade1 = Volume_MakeSunRay( cSunWorldToClip[1], eye, rayStep );
+				rays.cascade2 = Volume_MakeSunRay( cSunWorldToClip[2], eye, rayStep );
+				rays.cascade3 = Volume_MakeSunRay( cSunWorldToClip[3], eye, rayStep );
+			}
+			visibilitySum = 0.0;
+			[loop] for ( uint k = 0; k < steps; ++k )
+			{
+				float sampleIndex = float( k ) + Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) +
+					VOLUME_NOISE_FRAME * float( noiseFrame ) );
+				float visibility;
+				[branch] if ( singleCascade )
+					visibility = Volume_SunPCF( 0u, rays.cascade0.start + rays.cascade0.step * sampleIndex,
+						cascadeTexel, staticTexel );
+				else if ( singleStatic )
+					visibility = Volume_SunPCF( 4u, rays.staticSun.start + rays.staticSun.step * sampleIndex,
+						cascadeTexel, staticTexel );
+				else
+					visibility = Volume_SunVisibility( rays, sampleIndex, cascadeTexel, staticTexel );
+				visibilitySum += saturate( visibility );
+			}
 		}
 		delta += cSunRadiance.rgb * ( visibilitySum * phase * sunScatter * ds );
 	}

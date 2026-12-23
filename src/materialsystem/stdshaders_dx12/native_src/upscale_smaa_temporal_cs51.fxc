@@ -1,50 +1,111 @@
 // Reproject the previous SMAA phase and average it with the current phase.
+// DYNAMIC: "FUSED" "0..1"
 #define UPSCALE_TEMPORAL_CONSTANTS 1
 #include "upscale_temporal.hlsli"
 
 Texture2D<float4> Input0 : register(t0);
 Texture2D<float4> Input1 : register(t1);
 Texture2D<float4> Input2 : register(t2);
+#if FUSED
+#include "upscale_smaa_neighborhood.hlsli"
+Texture2D<float4> BlendWeights : register(t3);
+RWTexture2D<float4> SpatialHistory : register(u1);
+static const uint kGroupSize = 16;
+#else
+static const uint kGroupSize = 8;
+#endif
 RWTexture2D<float4> Output : register(u0);
 
-groupshared float4 SpatialTile[100];
+static const uint kTileSize = kGroupSize + 2;
+groupshared float3 SpatialTile[kTileSize * kTileSize];
 // Filmic T2x resolve: the output is the equal average of this frame's SMAA 1x result and the previous phase
 // reprojected onto it, i.e. two jittered subsamples per pixel. The current phase is used as rendered (its +-0.25 px
 // jitter IS the second subsample; resampling it away blurred every frame). History is fetched Catmull-Rom and clipped
 // to the current 3x3 neighborhood, which removes ghosting/disocclusion without switching temporal AA off under motion.
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID,
-                uint3 local : SV_GroupThreadID, uint lane : SV_GroupIndex)
+void ResolveTemporal(uint2 pixel, uint p, float3 current)
 {
-    for (uint tile = lane; tile < 100; tile += 64)
-    {
-        int2 tilePixel = int2(group.xy * 8) + int2(tile % 10, tile / 10) - 1;
-        SpatialTile[tile] = Input0.Load(int3(ClampedPixel(tilePixel), 0));
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (any(id.xy >= uint2(gMetrics.zw))) return;
-    uint p = (local.y + 1) * 10 + local.x + 1;
-    float2 uv = (id.xy + 0.5) * gMetrics.xy;
-    float4 current = SpatialTile[p];
-    float4 motion = Input2.Load(int3(id.xy, 0));
+    float4 motion = Input2.Load(int3(pixel, 0));
     float velocityPixels = length(motion.xy * gMetrics.zw);
+    float2 uv = (pixel + 0.5) * gMetrics.xy;
     float2 previousUV = uv - motion.xy; // unjittered current-minus-previous UV
-    float3 result = current.rgb;
-    if (!gReset && all(previousUV >= 0.5 * gMetrics.xy) && all(previousUV <= 1.0 - 0.5 * gMetrics.xy))
+    float3 result = current;
+    if (all(previousUV >= 0.5 * gMetrics.xy) && all(previousUV <= 1.0 - 0.5 * gMetrics.xy))
     {
         // Static pixels read the previous phase exactly.
-        float3 previous = velocityPixels < 1e-3 ? Input1.Load(int3(id.xy, 0)).rgb : max(SampleHistoryCatmullRom(Input1, previousUV).rgb, 0);
-        float3 low = current.rgb, high = current.rgb;
+        float3 previous = velocityPixels < 1e-3 ? Input1.Load(int3(pixel, 0)).rgb
+            : max(SampleHistoryCatmullRom(Input1, previousUV).rgb, 0);
+        float3 low = current, high = current;
         [unroll] for (int y = -1; y <= 1; ++y)
         {
             [unroll] for (int x = -1; x <= 1; ++x)
             {
-                float3 neighbor = SpatialTile[p + y * 10 + x].rgb;
+                float3 neighbor = SpatialTile[p + y * kTileSize + x];
                 low = min(low, neighbor);
                 high = max(high, neighbor);
             }
         }
-        result = 0.5 * (current.rgb + clamp(previous, low, high));
+        result = 0.5 * (current + clamp(previous, low, high));
     }
-    Output[id.xy] = float4(max(result, 0), 1);
+    Output[pixel] = float4(max(result, 0), 1);
+}
+
+#if FUSED
+float3 RoundSpatial(float3 color)
+{
+    // Resolve and clipping see exactly the RGB values the split pass reads from its RGBA16F UAV.
+    return f16tof32(f32tof16(color));
+}
+#endif
+
+[numthreads(kGroupSize, kGroupSize, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID,
+          uint3 local : SV_GroupThreadID, uint lane : SV_GroupIndex)
+{
+    bool inBounds = all(id.xy < uint2(gMetrics.zw));
+    int2 origin = int2(group.xy * kGroupSize);
+    uint p = (local.y + 1) * kTileSize + local.x + 1;
+#if FUSED
+    // Each tile owns its history writes; its one-pixel halo uses the same filter without reading or writing history.
+    float4 spatial = FilterSmaaNeighborhood(ClampedPixel(int2(id.xy)), Input0, BlendWeights);
+    if (inBounds)
+        SpatialHistory[id.xy] = spatial;
+    float3 current = RoundSpatial(spatial.rgb);
+    [branch] if (gReset)
+    {
+        if (inBounds)
+            Output[id.xy] = float4(max(current, 0), 1);
+        return;
+    }
+    SpatialTile[p] = current;
+    [branch] if (lane < 2 * (kTileSize + kGroupSize))
+    {
+        // Top and bottom rows (including corners), then the two sides.
+        uint side = lane - 2 * kTileSize;
+        uint2 halo = lane < 2 * kTileSize
+            ? uint2(lane % kTileSize, (lane / kTileSize) * (kTileSize - 1))
+            : uint2((side & 1) * (kTileSize - 1), (side >> 1) + 1);
+        int2 pixel = ClampedPixel(origin + int2(halo) - 1);
+        SpatialTile[halo.y * kTileSize + halo.x] =
+            RoundSpatial(FilterSmaaNeighborhood(pixel, Input0, BlendWeights).rgb);
+    }
+#else
+    [branch] if (gReset)
+    {
+        if (inBounds)
+            Output[id.xy] = float4(max(Input0.Load(int3(id.xy, 0)).rgb, 0), 1);
+        return;
+    }
+    for (uint tile = lane; tile < kTileSize * kTileSize; tile += kGroupSize * kGroupSize)
+    {
+        int2 pixel = ClampedPixel(origin + int2(tile % kTileSize, tile / kTileSize) - 1);
+        SpatialTile[tile] = Input0.Load(int3(pixel, 0)).rgb;
+    }
+#endif
+    GroupMemoryBarrierWithGroupSync();
+    if (!inBounds) return;
+#if FUSED
+    ResolveTemporal(id.xy, p, current);
+#else
+    ResolveTemporal(id.xy, p, SpatialTile[p]);
+#endif
 }

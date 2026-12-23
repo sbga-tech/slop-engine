@@ -10,6 +10,7 @@ BEGIN_VS_SHADER_FLAGS( ShadowDepthRestore, "Copy a depth rectangle", SHADER_NOT_
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( SRCDEPTH, SHADER_PARAM_TYPE_TEXTURE, "", "Source depth page" )
 		SHADER_PARAM( TEXELOFFSET, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "Source minus destination texel origin" )
+		SHADER_PARAM( WRAP, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "Exclusive chart end XY and ring side" )
 	END_SHADER_PARAMS
 
 	SHADER_FALLBACK { return nullptr; }
@@ -34,13 +35,14 @@ BEGIN_VS_SHADER_FLAGS( ShadowDepthRestore, "Copy a depth rectangle", SHADER_NOT_
 		DYNAMIC_STATE
 		{
 			BindTexture( SHADER_SAMPLER0, SRCDEPTH );
-			float offset[4];
-			params[TEXELOFFSET]->GetVecValue( offset, 4 );
+			float constants[8];
+			params[TEXELOFFSET]->GetVecValue( constants, 4 );
+			params[WRAP]->GetVecValue( constants + 4, 4 );
 			DECLARE_DYNAMIC_VERTEX_SHADER( shadow_depth_restore_vs51 );
 			SET_DYNAMIC_VERTEX_SHADER( shadow_depth_restore_vs51 );
 			DECLARE_DYNAMIC_PIXEL_SHADER( shadow_depth_restore_ps51 );
 			SET_DYNAMIC_PIXEL_SHADER( shadow_depth_restore_ps51 );
-			DX12SetPixelShaderConstant( 0, offset, 1 );
+			DX12SetPixelShaderConstant( 0, constants, 2 );
 		}
 		Draw();
 	}

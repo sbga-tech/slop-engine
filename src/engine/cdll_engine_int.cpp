@@ -62,6 +62,7 @@
 #include "vphysics_interface.h"
 #include "materialsystem/imesh.h"
 #include "IOcclusionSystem.h"
+#include "main_view_occlusion.h"
 #include "filesystem_engine.h"
 #include "tier0/icommandline.h"
 #include "client_textmessage.h"
@@ -1628,12 +1629,22 @@ void CEngineClient::ActivateOccluder( int nOccluderIndex, bool bActive )
 
 bool CEngineClient::IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs )
 {
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	if ( occlusionViewId >= MainViewOcclusion::kViewTokenBit &&
+		MainViewOcclusion::Test( occlusionViewId, vecAbsMins, vecAbsMaxs ) )
+		return true;
+#endif
 	return OcclusionSystem()->IsOccluded( occlusionViewId, vecAbsMins, vecAbsMaxs );
 }
 
 int	CEngineClient::GetOcclusionViewId() const
 {
-	return OcclusionSystem()->GetViewId();
+	const int nAuthoredView = OcclusionSystem()->GetViewId();
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	return MainViewOcclusion::ViewToken( nAuthoredView );
+#else
+	return nAuthoredView;
+#endif
 }
 
 void *CEngineClient::SaveAllocMemory( size_t num, size_t size )

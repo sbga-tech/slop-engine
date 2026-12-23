@@ -2027,6 +2027,8 @@ void CHLClient::InvalidateMdlCache()
 		if ( pAnimating )
 		{
 			pAnimating->InvalidateMdlCache();
+			// A reloaded MDL can change sequence bounds without changing the model pointer.
+			pAnimating->MarkRenderHandleDirty();
 		}
 	}
 	CStudioHdr::CActivityToSequenceMapping::ResetMappings();

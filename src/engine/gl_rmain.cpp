@@ -25,6 +25,7 @@
 #include "staticpropmgr.h"
 #include "tier0/vprof.h"
 #include "IOcclusionSystem.h"
+#include "main_view_occlusion.h"
 #include "con_nprint.h"
 #include "debugoverlay.h"
 #include "demo.h"
@@ -45,7 +46,6 @@ extern ConVar r_waterforceexpensive;
 
 ConVar r_aspectratio( "r_aspectratio", "0" );
 ConVar r_dynamiclighting( "r_dynamiclighting", "1", FCVAR_CHEAT );
-extern ConVar building_cubemaps;
 extern float scr_demo_override_fov;	
 
 extern colorVec R_LightPoint (Vector& p);
@@ -328,6 +328,9 @@ private:
 
 		bool m_bIs2DView;
 		bool m_bNoDraw;
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+		bool m_bPrimaryOcclusionView;
+#endif
 	};
 
 
@@ -348,6 +351,10 @@ private:
 
 	CUtlStack< ViewStack_t > m_ViewStack;
 	int m_iLightmapUpdateDepth;
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	QAngle m_PrimaryViewAngles;
+	bool m_bPrimaryViewPending = false;
+#endif
 };
 
 
@@ -367,6 +374,9 @@ CRender::CRender()
 	int i = m_ViewStack.Push();
 	memset( &m_ViewStack[i], 0, sizeof( CViewSetup ) );
 	m_ViewStack[i].m_bIs2DView = true;
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	m_ViewStack[i].m_bPrimaryOcclusionView = false;
+#endif
 	m_iLightmapUpdateDepth = 0;
 }
 
@@ -376,6 +386,9 @@ CRender::CRender()
 //-----------------------------------------------------------------------------
 void CRender::FrameBegin( void )
 {
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	m_bPrimaryViewPending = false;
+#endif
 	if ( host_state.worldmodel )
 	{
 		// This has to be before R_AnimateLight because it uses it to
@@ -648,12 +661,34 @@ void CRender::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &v
 
 	ExtractMatrices();
 
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	viewStack.m_bPrimaryOcclusionView = false;
+	MainViewOcclusion::SetViewActive( false );
+#endif
+
 	if ( !m_ViewStack[i].m_bNoDraw )
 	{
 		if ( !pRenderTarget )
 		{
 			pRenderTarget = pRenderContext->GetRenderTarget();
 		}
+
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+		// The player camera is declared before its outermost 3D view. Monitor, sky, shadow, reflected,
+		// refracted, and viewmodel cameras must not consume that declaration or use its coverage.
+		if ( i == 1 && m_bPrimaryViewPending && !pRenderTarget && !pDepthTexture && frustumPlanes &&
+			topView.origin == MainViewOrigin() && topView.angles == m_PrimaryViewAngles &&
+			!topView.m_bOrtho && !topView.m_bCustomViewMatrix && !topView.m_bCustomProjMatrix &&
+			!topView.m_bOffCenter && !topView.m_bCSMView && !topView.m_bDrawWorldNormal &&
+			!topView.m_bCullFrontFaces && topView.width >= 320 && topView.height >= 180 &&
+			pRenderContext->GetHeightClipMode() == MATERIAL_HEIGHTCLIPMODE_DISABLE )
+		{
+			m_bPrimaryViewPending = false;
+			viewStack.m_bPrimaryOcclusionView = true;
+			MainViewOcclusion::BeginView( viewStack.m_matrixWorldToScreen, topView.zNear, topView.zFar );
+			MainViewOcclusion::SetViewActive( true );
+		}
+#endif
 
 		// Push render target and viewport 
 		pRenderContext->PushRenderTargetAndViewport( pRenderTarget, pDepthTexture, topView.x, topView.y, topView.width, topView.height );
@@ -687,6 +722,10 @@ void CRender::Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &v
 	m_ViewStack[i].m_matrixView = m_matrixView;
 	m_ViewStack[i].m_matrixProjection = m_matrixProjection;
 	m_ViewStack[i].m_matrixWorldToScreen = m_matrixWorldToScreen;
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	m_ViewStack[i].m_bPrimaryOcclusionView = false;
+	MainViewOcclusion::SetViewActive( false );
+#endif
 
 	CViewSetup &topView = m_ViewStack[i].m_View;
 	g_bCanAccessCurrentView = false;
@@ -735,6 +774,9 @@ void CRender::PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes 
 
 	bool bReset = ( m_ViewStack.Count() > 1 ) ? true : false;
 	m_ViewStack.Pop();
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	MainViewOcclusion::SetViewActive( bReset && m_ViewStack.Top().m_bPrimaryOcclusionView );
+#endif
 
 	// Don't pop off the very last view
 	g_bCanAccessCurrentView = false;
@@ -764,6 +806,10 @@ void CRender::SetMainView( const Vector &vecOrigin, const QAngle &angles )
 
 	VectorCopy( vecOrigin, g_MainViewOrigin[ nSlot ] );
 	AngleVectors( angles, &g_MainViewForward[ nSlot ], &g_MainViewRight[ nSlot ], &g_MainViewUp[ nSlot ] );
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	m_PrimaryViewAngles = angles;
+	m_bPrimaryViewPending = true;
+#endif
 }
 
 void CRender::BeginUpdateLightmaps( void )

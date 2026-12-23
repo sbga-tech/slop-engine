@@ -21,7 +21,9 @@ constexpr PostKernel kPostKernels[PostPassCount] = {
 	{ "postfx_flare_cs51", 0 }, { "postfx_kawase_down_cs51", 0 }, { "postfx_kawase_up_cs51", 0 },
 	{ "postfx_glare_cs51", 0 }, { "postfx_downsample_cs51", 2 }, { "postfx_glare_cs51", 1 },
 	{ "postfx_glare_cs51", 2 }, { "postfx_jpeg_cs51", 0 }, { "postfx_dof_input_cs51", 0 },
-	{ "postfx_dof_input_cs51", 1 },
+	{ "postfx_dof_input_cs51", 1 }, { "postfx_downsample_cs51", 3 },
+	{ "postfx_downsample_cs51", 4 }, { "postfx_downsample_cs51", 5 }, { "postfx_upsample_cs51", 1 },
+	{ "postfx_kawase_up_cs51", 1 }, { "postfx_glare_cs51", 3 },
 };
 }
 
@@ -64,10 +66,11 @@ BEGIN_VS_SHADER_FLAGS( DX12_PostFXCompute, "DX12 PostFX compute kernels", SHADER
 			if ( pass == PostDof || pass == PostDofMSAA )
 				compute->BindComputeTexture( 1, false, params[AUXILIARY]->GetTextureValue(),
 					{ 0, 1, DXGI_FORMAT_R24_UNORM_X8_TYPELESS } );
-			else if ( pass == PostBloomFirst )
+			else if ( PostUsesAuxiliaryOutput( pass ) )
 				compute->BindComputeTexture( 1, true, params[AUXILIARY]->GetTextureValue(), { uint32( mips[2] ), 1 } );
 			else if ( PostUsesSource2( pass, constants.p1 ) )
-				compute->BindComputeTexture( 1, false, params[AUXILIARY]->GetTextureValue(), { uint32( mips[2] ), 1 } );
+				compute->BindComputeTexture( 1, false, params[AUXILIARY]->GetTextureValue(),
+					{ uint32( mips[2] ), pass == PostGlareTiled ? 5u : 1u } );
 			compute->SetComputeShaderConstants( &constants, sizeof( constants ) );
 		}
 		Draw();

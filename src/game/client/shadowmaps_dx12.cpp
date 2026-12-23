@@ -98,6 +98,12 @@ ConVar r_shadowmap_autoexec( "r_shadowmap_autoexec", "", FCVAR_CHEAT, "Run this 
 ConVar r_shadowmap_debug( "r_shadowmap_debug", "0", FCVAR_CHEAT, "Shadows: 0 normal, 1 cascades, 2 visibility, 4 bounds, 5 blockers, 6 radius", true, DX12_SHADOW_DEBUG_NONE, true, DX12_SHADOW_DEBUG_PCSS_RADIUS );
 ConVar r_shadowmap_instancing( "r_shadowmap_instancing", "1", FCVAR_ARCHIVE, "Draw matching prop shadows together", true, 0, true, 1 );
 ConVar r_shadowmap_sky_clip( "r_shadowmap_sky_clip", "1", FCVAR_ARCHIVE, "Skip sun shadows from beyond the sky", true, 0, true, 1 );
+static ConVar r_shadowmap_csm_scroll( "r_shadowmap_csm_scroll", "1", FCVAR_NONE,
+	"Sun cascade clean depth: 0 original fit, 1 scroll, 2 stable fit without scrolling", true, 0, true, 2 );
+static ConVar r_shadowmap_csm_ring( "r_shadowmap_csm_ring", "1", FCVAR_NONE,
+	"Keep overlapping static sun depth in place while scrolling" );
+static ConVar r_shadowmap_sparse_restore( "r_shadowmap_sparse_restore", "1", FCVAR_NONE,
+	"Restore only occupied regions of the last sun caster overlay" );
 ConVar r_shadowmap_dither( "r_shadowmap_dither", "1", FCVAR_ARCHIVE, "Dither shadow edges", true, 0, true, 1 );
 static ConVar r_shadowmap_temporal( "r_shadowmap_temporal", "1", FCVAR_ARCHIVE,
 	"Accumulate sub-texel local shadow coverage in light space" );
@@ -134,7 +140,7 @@ ShadowMapResolution_t g_ShadowRes = kShadowResolution[2];
 constexpr int kStaticLevels = 5; // Four roots across, down to 64 cells across, regardless of page size.
 const int kStaticChartsPerFrame = 2;								// render budget (4.3)
 const int kStaticPrimeCharts = 64;									// level load: the spawn view's wanted set
-const int kStaticIdleFrames = 300;									// a chart no view wanted this long returns its slot
+const int kStaticIdleFrames = 300;									// Keep unused charts warm until pressure or expiry.
 int g_ShadowResLevel = 2;
 // The r_shadowmap_resolution value last evaluated against video memory, and the level it allows (-1: not yet).
 int g_RequestedResLevel = -1, g_AllowedResLevel = 2;
@@ -151,10 +157,16 @@ struct ShadowStats_t
 	uint32 selectedLights, relevantLights, pages, casters, staticRedraws, dynamicRedraws, depthCopies, residencyFailures;
 	uint32 depthRenders, deferredCharts, initializingCharts, reusedCharts, pageCopies;
 	uint32 crossFrameReusedCharts, crossFrameReusedSunCharts, uncertifiedCasters;
+	uint32 cascadeFull, cascadeScroll, cascadeStrips, cascadeStripCasters;
+	uint64 cascadeReusePixels;
+	uint64 ringSavedPixels, sparseSavedPixels;
 	uint32 rigidLayerRebuilds, overlayCasterDraws;
 	uint32 rigidLayerBypasses, invalidRigidLayers;
 	uint32 overlayLights, transitioningOverlays, promotions, demotions;
 	uint32 staticWanted, staticPlaced, staticPending, staticUnplaced;
+	uint32 staticReceiverWanted, staticReceiverReady, staticReceiverUnplaced, staticSleeping;
+	uint32 staticInitial, staticRefresh, staticRefine, staticEvicted, staticExpired, staticResized, staticPrefetchRenders;
+	uint32 staticRefreshMoved, staticRefreshRegistration, staticRefreshGeneration, staticRefreshRange;
 	uint32 staticChartRenders, staticInvalidations;
 	uint64 staticTexels;
 	uint64 footprintRestorePixels; // Actual work restores, including full charts; excludes rigid builds/COW.
@@ -165,9 +177,22 @@ struct ShadowStats_t
 struct ShadowVolumeReport_t
 {
 	int light;
+	int cubeFace;
 	ShadowCasterVolume_t volume;
 };
 struct ShadowTileRect_t { int x0, y0, x1, y1; };
+struct ShadowRing_t
+{
+	int x = 0, y = 0;
+	bool Active() const { return x != 0 || y != 0; }
+};
+
+// A clean ring is private to one cascade. Receivers, rigid pages and overlay masks stay in logical space.
+struct CascadeStorage_t
+{
+	ShadowRing_t ring;
+	ShadowMapDepthMask_t mask = {};
+};
 struct ShadowLightRank_t
 {
 	int relevantIndex;
@@ -178,7 +203,7 @@ struct ShadowChartCaster_t
 {
 	IClientRenderable *renderable;
 	EHANDLE entity;
-	bool immutable, staticProp;
+	bool staticProp;
 	bool certified, stableAtCommit, layerRigid;
 	bool culled; // No receiver of the frame can show its shadow in this chart (ShadowCasterCull_t); kept out of the overlay.
 	int casterIndex, contentFirst, contentBytes;
@@ -268,20 +293,17 @@ struct ShadowCache_t
 struct StaticChart_t
 {
 	StaticChart_t() : valid(false), dirty(true), cell(-1), level(0), x(0), y(0), size(0),
-		lastWantedFrame(-1), version(0), staticGeneration(0), mapGeneration(0), registrationGeneration(0),
-		wantedLevel(0), importance(0), distanceSquared(0), nearDepth(0), farDepth(0), planeToTexel(0)
+		version(0), staticGeneration(0), mapGeneration(0), registrationGeneration(0), nearDepth(0), farDepth(0),
+		planeToTexel(0)
 	{
 		memset(matrix,0,sizeof(matrix));
 	}
 	bool valid, dirty;
 	int samples = 0;					// integrated positions of this exact light, face and static revision
 	int cell, level, x, y, size;			// atlas quadtree cell and its texel rect
-	int lastWantedFrame;				// last frame a view's wanted set contained this face
 	uint64 version;						// bumped by every commit; a work chart records the one it restored
 	uint32 staticGeneration, mapGeneration;
 	uint64 registrationGeneration;
-	int wantedLevel;
-	float importance, distanceSquared;	// placement order and the render budget's nearest-first order
 	float nearDepth, farDepth, planeToTexel;
 	float matrix[16];
 	CViewSetup view;
@@ -321,8 +343,10 @@ struct LocalLight_t
 	StaticChart_t staticChart[6];	// S3 static atlas cache, per shadow face; independent of the top-N work charts.
 	bool staticWanted;				// PVS-eligible and reaching the padded frustum this frame (r_shadowmap_enable independent)
 	int staticWantedLevel;			// chart size the range sphere's projection asks for
-	float staticImportance;			// styled radiance x projected area, the atlas demotion order
-	float staticDistanceSquared;		// nearest-first render budget order
+	float staticImportance;			// styled radiance x projected area
+	float staticDistanceSquared;		// emitter distance for static placement and detail priority
+	int staticReceiverFrame = -1, staticWantedFrame = -1; // Last actual receiver use and padded demand.
+	uint32 staticReceiverView = 0;
 	int projectedRow = -1, reservedSlot = -1, ownerEntIndex = 0, requestedSide = 0;
 	bool workSelected = false;
 	Vector chartUp;
@@ -365,6 +389,8 @@ struct SunCascadeFit_t
 {
 	bool valid = false;
 	float depthLo = 0, depthHi = 0;
+	uint64 propRevision = 0;
+	bool contact = false;
 };
 struct SunCascadeTargets_t
 {
@@ -374,6 +400,7 @@ struct SunCascadeTargets_t
 	ShadowCache_t caches[4];
 	ShadowCasterVolume_t volumes[4];
 	SunCascadeFit_t fits[4];
+	CascadeStorage_t storage[4];
 };
 // CPU view packets stay pooled/immutable. Physical sun depth and its LAST-WRITE
 // content proof are shared by main frames.
@@ -438,6 +465,7 @@ IMaterialSystemDX12 *g_PassMaterials = nullptr;
 CMaterialReference g_DepthRestore, g_DepthResample, g_SkyDepth, g_ShadowHistory;
 IMaterialVar *g_HistoryClean, *g_HistoryPrevious, *g_HistoryChart;
 IMaterialVar *g_RestoreSource = nullptr, *g_RestoreOffset = nullptr;
+IMaterialVar *g_RestoreWrap = nullptr;
 IMaterialVar *g_ResampleSource = nullptr, *g_ResampleTexel = nullptr, *g_ResampleRect = nullptr;
 IMaterialVar *g_ResampleBias = nullptr;
 uint64 g_RestoreVarGeneration = 0;
@@ -752,11 +780,20 @@ CUtlVector<float> g_FreeSlotSeconds;
 bool g_HaveSelectionView=false;
 Vector g_LastSelectionOrigin;
 CUtlVector<ShadowLightRank_t> g_LightRanks;
-// S3 static atlas frame state: placement scratch, the render budget queue and the stats line (4.3 gates). All three
-// grow only at admission or when the editor light set changes; the per-frame paths never allocate.
-struct StaticChartPlace_t { int owner, face, level; float importance, distanceSquared; bool refine = false; };
-CUtlVector<StaticChartPlace_t> g_StaticPlaces, g_StaticPending;
-uint32 g_StaticWanted=0, g_StaticPlaced=0, g_StaticPendingCharts=0, g_StaticUnplaced=0;
+// Client thread, main receiver only. Scratch capacity follows light admission; planning and rendering never grow it.
+enum StaticChartJobKind_t { STATIC_UPDATE, STATIC_SHRINK, STATIC_UPGRADE, STATIC_REFINE, STATIC_PREFETCH };
+struct StaticChartJob_t
+{
+	StaticChartJobKind_t kind;
+	int owner, face, missing, samples, level;
+	bool cold;
+	uint32 lightId;
+	float importance, distanceSquared;
+};
+struct StaticAtlasVictim_t { int owner, lastReceiver, lastWanted; uint32 lightId; };
+CUtlVector<StaticChartJob_t> g_StaticJobs;
+CUtlVector<StaticAtlasVictim_t> g_StaticVictims;
+uint64 g_StaticMissingTexels = 0, g_StaticEvictableTexels = 0;
 uint32 g_FrameStaticInvalidations=0;
 uint64 g_StaticRendersTotal=0, g_StaticInvalidationsTotal=0;
 bool g_StaticPrimed=false;
@@ -899,6 +936,7 @@ void RefreshDepthRestoreVars()
 		return;
 	g_RestoreSource = g_DepthRestore->FindVar( "$srcdepth", nullptr );
 	g_RestoreOffset = g_DepthRestore->FindVar( "$texeloffset", nullptr );
+	g_RestoreWrap = g_DepthRestore->FindVar( "$wrap", nullptr );
 	g_ResampleSource = g_DepthResample->FindVar( "$srcdepth", nullptr );
 	g_ResampleTexel = g_DepthResample->FindVar( "$sourcetexel", nullptr );
 	g_ResampleRect = g_DepthResample->FindVar( "$sourcerect", nullptr );
@@ -1403,10 +1441,18 @@ int StaticTakeFree( int level )
 	if ( !free.Count() ) return -1;
 	const int cell=free.Tail(); free.Remove(free.Count()-1); return cell;
 }
-bool StaticCanAllocate( int level )
+int StaticFreeSlotsAt( int level )
 {
-	for ( int l=0;l<=level && l<kStaticLevels;++l ) if ( g_StaticAtlas.freeCells[l].Count() ) return true;
-	return false;
+	int slots = 0;
+	for ( int l = 0; l <= level; ++l )
+		slots += g_StaticAtlas.freeCells[l].Count() << ( 2 * ( level - l ) );
+	return slots;
+}
+
+uint64 StaticSlotTexels( int level )
+{
+	const uint64 size = StaticSlotSize( level );
+	return size * size;
 }
 
 bool AllocateStaticSlot( int level, int &cell )
@@ -1430,8 +1476,7 @@ bool AllocateStaticSlot( int level, int &cell )
 		}
 	}
 	g_StaticAtlas.state[level][cell]=1;
-	const uint64 size=StaticSlotSize(level);
-	g_StaticAtlas.texels+=size*size;
+	g_StaticAtlas.texels += StaticSlotTexels( level );
 	return true;
 }
 
@@ -1441,8 +1486,7 @@ void FreeStaticCell( int level, int cell )
 	if ( g_StaticAtlas.state[level][cell]==0 ) return;
 	g_StaticAtlas.state[level][cell]=0;
 	g_StaticAtlas.freeCells[level].AddToTail(cell);
-	const uint64 size=StaticSlotSize(level);
-	g_StaticAtlas.texels-=size*size;
+	g_StaticAtlas.texels -= StaticSlotTexels( level );
 	for ( int l=level;l>0;--l )
 	{
 		const int cx=cell%g_StaticAtlas.cellsX[l], cy=cell/g_StaticAtlas.cellsX[l];
@@ -1663,6 +1707,72 @@ struct ProjectedSkyMesh_t
 	CUtlVector<float> positions;
 };
 
+// First-visit BSP order gives nearby registrations adjacent indices. Bound small contiguous spans rather than
+// sorting the draw stream: a chart can skip whole rooms while retaining the exact order, including dirty tails.
+class CShadowCasterBlocks
+{
+	static constexpr int kSpan = 12;
+	struct Block
+	{
+		Vector mins, maxs;
+	};
+	CUtlVector<Block> m_Blocks;
+	Block m_Total;
+
+public:
+	void Clear() { m_Blocks.RemoveAll(); }
+
+	void Build( const CUtlVector<ShadowMapSceneCaster_t> &casters, const CUtlVector<int> *order = nullptr )
+	{
+		const int count = order ? order->Count() : casters.Count();
+		m_Blocks.SetCount( ( count + kSpan - 1 ) / kSpan );
+		m_Total.mins.Init( FLT_MAX, FLT_MAX, FLT_MAX );
+		m_Total.maxs.Init( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+		for ( int i = 0; i < count; i += kSpan )
+		{
+			Block &block = m_Blocks[i / kSpan];
+			block.mins.Init( FLT_MAX, FLT_MAX, FLT_MAX );
+			block.maxs.Init( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+			for ( int j = i; j < MIN( i + kSpan, count ); ++j )
+			{
+				const auto &caster = casters[order ? ( *order )[j] : j];
+				AddBounds( block.mins, block.maxs, caster.mins, caster.maxs );
+			}
+			AddBounds( m_Total.mins, m_Total.maxs, block.mins, block.maxs );
+		}
+	}
+
+	void Expand( Vector &mins, Vector &maxs ) const
+	{
+		if ( m_Blocks.Count() ) AddBounds( mins, maxs, m_Total.mins, m_Total.maxs );
+	}
+
+	template <typename Visit>
+	void Query( const ShadowCasterVolume_t &volume, int count, Visit visit ) const
+	{
+		for ( int b = 0; b < m_Blocks.Count(); ++b )
+		{
+			const Block &block = m_Blocks[b];
+			if ( !BoxInVolume( volume, block.mins, block.maxs ) ) continue;
+			const int end = MIN( ( b + 1 ) * kSpan, count );
+			for ( int i = b * kSpan; i < end; ++i ) visit( i );
+		}
+	}
+};
+
+struct ImmutableShadowSet_t
+{
+	CUtlVector<ShadowMapSceneCaster_t> geometry;
+	CShadowCasterBlocks blocks;
+};
+
+// Per-chart flags live in the view's caster array, never in this read-only frame proof.
+struct ShadowCasterProofs_t
+{
+	CUtlVector<ShadowChartCaster_t> keys;
+	CUtlVector<unsigned char> content;
+};
+
 // Backend calls copy arrays/acquire replay and GPU leases immediately. CPU pool
 // entries remain immutable until GetStatus says their EndView replay completed.
 // Poll only on the main thread: NEVER enqueue a client-DLL callback/functor.
@@ -1695,7 +1805,11 @@ public:
 		projectedCasterLight = nullptr;
 		memset(&packet,0,sizeof(packet)); memset(&stats,0,sizeof(stats));
 		// Freeze one finite setting for every local-light face in this receiver packet.
-		casterKeys.RemoveAll(); casterContent.RemoveAll();
+		proofs = &ownedProofs;
+		ownedProofs.keys.RemoveAll(); ownedProofs.content.RemoveAll();
+		immutable = &ownedImmutable;
+		ownedImmutable.geometry.RemoveAll();
+		ownedImmutable.blocks.Clear();
 		localShadowNear=r_shadowmap_local_near.GetFloat();
 		localShadowNear=ShadowMap_IsFiniteFloat(localShadowNear) ? clamp(localShadowNear,0.1f,64.0f) : 16.0f;
 		leasedTargets.RemoveAll(); casters.RemoveAll(); volumes.RemoveAll(); relevant.RemoveAll();
@@ -1718,30 +1832,35 @@ public:
 	DX12LightingViewPacketV2 packet;
 	ShadowStats_t stats;
 	CUtlVector<ShadowPage> leasedTargets;
+	// Only the mutable stream needs per-chart keys, overlay selection and per-view body filtering.
 	CUtlVector<ShadowMapSceneCaster_t> casters;
+	CShadowCasterBlocks dynamicBlocks;
+	// The producer consumes this before queueing the packet. Workers join before another view can replace it.
+	ImmutableShadowSet_t ownedImmutable;
+	const ImmutableShadowSet_t *immutable = &ownedImmutable;
 	CUtlVector<ShadowMapSceneCaster_t> selfCasters; // Viewmodel renderables; drawn only into its private charts (DrawViewModelChart).
 	bool excludeLocalBody;
 	Vector selfReceiverMins, selfReceiverMaxs;		// World bounds of the viewmodel receivers (with selfCasters).
 	CUtlVector<ShadowChartCaster_t> localFaceCasters;
 	CUtlVector<int> dynamicFaceDrawOrder;
 	ShadowFaceCandidates_t cubeFaces[6];
-	CUtlVector<ShadowChartCaster_t> casterKeys;
-	CUtlVector<unsigned char> casterContent;
+	ShadowCasterProofs_t ownedProofs;
+	const ShadowCasterProofs_t *proofs = &ownedProofs;
 	uint64 casterContentGeneration;
 	CUtlVector<ShadowVolumeReport_t> volumes;
 	CUtlVector<int> relevant;
 	CUtlVector<unsigned char> realtimeLocals; // Indexed exactly like relevant/lights; frozen before depth work.
 	CUtlVector<uint32> casterRanges;
 	CUtlVector<int> casterIndices;
-	CUtlVector<int> dynamicIndices, immutableIndices, lightImmutableIndices;
+	CUtlVector<int> dynamicIndices, lightImmutableIndices;
 	const ShadowMapInfluenceVolume_t *cleanLight = NULL;
 	const LocalLight_t *projectedCasterLight = nullptr;
 	Vector cleanLightOrigin;	// cleanLight's emitter: its housing fixture stays out of its clean depth (ShadowCasterHousesLight).
-	bool cleanLightCollected = false;
 	ShadowCasterCull_t casterCull;	// The chart being collected (BuildLocal, BuildSun).
 	bool cullCasters = false;
 	int drawCandidateFirst, drawCandidateCount;
 	CUtlVector<CHandle<C_Beam>> suppressedBeams; // §9 paired beams this main bracket replaces with the volume (empty for other kinds)
+	uint32 volumeFirstWord, volumeWordCount; // Captured before another view can repack the light table.
 	IDetailObjectSystem::ShadowReport_t detailReport;
 	int sunSkyRegion;				// Receiver's sealed region for the sun sky clip (BuildSun).
 	ProjectedSkyMesh_t skyMesh[5]; // Four cascades and the static sun.
@@ -1765,8 +1884,9 @@ void ResetStaticCharts()
 	ResetStaticAtlas();
 	for ( int l=0;l<g_Locals.Count();++l ) for ( int f=0;f<6;++f ) g_Locals[l].staticChart[f]=StaticChart_t();
 	for ( int l=0;l<g_Dynamic.Count();++l ) for ( int f=0;f<6;++f ) g_Dynamic[l].staticChart[f]=StaticChart_t();
-	g_StaticPlaces.RemoveAll(); g_StaticPending.RemoveAll();
-	g_StaticWanted=g_StaticPlaced=g_StaticPendingCharts=g_StaticUnplaced=0;
+	g_StaticJobs.RemoveAll();
+	g_StaticVictims.RemoveAll();
+	g_StaticMissingTexels = g_StaticEvictableTexels = 0;
 	g_FrameStaticInvalidations=0; g_StaticRendersTotal=0; g_StaticInvalidationsTotal=0;
 	g_StaticPrimed=false; g_SlotView=NULL;
 }
@@ -2111,21 +2231,113 @@ void DrawShadowTriangle( IMatRenderContext *context, IMaterial *material )
 	builder.End();
 	mesh->Draw();
 }
-void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int srcX, int srcY, int width, int height )
+// One submission for a union of disjoint, pixel-aligned, chart-local rectangles.
+struct ShadowRestoreBatch_t
+{
+	static constexpr int kGrid = ShadowMapDepthMask_t::kSide;
+	ShadowTileRect_t rects[kGrid * ( kGrid / 2 )];
+	int count = 0, pixels = 0;
+
+	void Add( int x0, int y0, int x1, int y1 )
+	{
+		if ( x0 >= x1 || y0 >= y1 ) return;
+		Assert( count < ARRAYSIZE( rects ) );
+		rects[count++] = { x0, y0, x1, y1 };
+		pixels += ( x1 - x0 ) * ( y1 - y0 );
+	}
+
+	void Dirty( const ShadowMapDepthMask_t &mask, int side, const ShadowTileRect_t &bounds )
+	{
+		const int cell = side / kGrid;
+		for ( int row = 0; row < kGrid; )
+		{
+			const uint32 bits = mask.rows[row];
+			int next = row + 1;
+			while ( next < kGrid && mask.rows[next] == bits ) ++next;
+			for ( int i = 0; ( bits >> i ) != 0; )
+			{
+				while ( !( bits & ( 1u << i ) ) ) ++i;
+				const int first = i;
+				while ( bits & ( 1u << i ) ) ++i;
+				Add( MAX( first * cell, bounds.x0 ), MAX( row * cell, bounds.y0 ),
+					MIN( i * cell, bounds.x1 ), MIN( next * cell, bounds.y1 ) );
+			}
+			row = next;
+		}
+	}
+
+	void Wrapped( const ShadowTileRect_t &rect, int side, ShadowRing_t ring )
+	{
+		// A logical rectangle crosses each physical seam at most once.
+		int y = ( rect.y0 + ring.y ) % side;
+		for ( int h = rect.y1 - rect.y0; h > 0; y = 0 )
+		{
+			const int rows = MIN( h, side - y );
+			int x = ( rect.x0 + ring.x ) % side;
+			for ( int w = rect.x1 - rect.x0; w > 0; x = 0 )
+			{
+				const int columns = MIN( w, side - x );
+				Add( x, y, x + columns, y + rows );
+				w -= columns;
+			}
+			h -= rows;
+		}
+	}
+
+	void Draw( IMatRenderContext *context, int side ) const
+	{
+		IMesh *mesh = context->GetDynamicMesh( true, nullptr, nullptr, g_DepthRestore );
+		CMeshBuilder builder;
+		builder.Begin( mesh, MATERIAL_QUADS, count );
+		const float scale = 2.f / side;
+		for ( int i = 0; i < count; ++i )
+		{
+			const ShadowTileRect_t &r = rects[i];
+			const float l = r.x0 * scale - 1.f, t = 1.f - r.y0 * scale;
+			const float right = r.x1 * scale - 1.f, b = 1.f - r.y1 * scale;
+			builder.Position3f( l, t, 0.f ); builder.AdvanceVertex();
+			builder.Position3f( right, t, 0.f ); builder.AdvanceVertex();
+			builder.Position3f( right, b, 0.f ); builder.AdvanceVertex();
+			builder.Position3f( l, b, 0.f ); builder.AdvanceVertex();
+		}
+		builder.End();
+		mesh->Draw();
+	}
+};
+
+void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int srcX, int srcY, int width, int height,
+	const ShadowTileRect_t *chart = nullptr, const ShadowRestoreBatch_t *batch = nullptr )
 {
 	CMatRenderContextPtr context( materials );
+	// Both pages come from CreateShadowDepthPage. Only a whole D32 subresource is a legal native copy.
+	if ( !chart && !batch && !dstX && !dstY && !srcX && !srcY &&
+		width == dst->GetActualWidth() && width == src->GetActualWidth() &&
+		height == dst->GetActualHeight() && height == src->GetActualHeight() )
+	{
+		PIXEVENT( context, "Shadow native depth copy" );
+		context->PushRenderTargetAndViewport( dst, dst, 0, 0, width, height );
+		context->CopyTextureToRenderTargetEx( 0, src, nullptr, nullptr );
+		context->PopRenderTargetAndViewport();
+		return;
+	}
 	PIXEVENT( context, "Shadow depth rect copy" );
 	context->PushRenderTargetAndViewport( dst, dst, dstX, dstY, width, height );
 	g_RestoreSource->SetTextureValue( src );
 	g_RestoreOffset->SetVecValue( float( srcX - dstX ), float( srcY - dstY ), 0.f, 0.f );
-	DrawShadowTriangle( context, g_DepthRestore );
+	if ( chart )
+		g_RestoreWrap->SetVecValue( float( chart->x1 ), float( chart->y1 ), float( chart->x1 - chart->x0 ), 0.f );
+	else
+		g_RestoreWrap->SetVecValue( 0.f, 0.f, 0.f, 0.f );
+	if ( batch ) batch->Draw( context, width );
+	else DrawShadowTriangle( context, g_DepthRestore );
 	context->PopRenderTargetAndViewport();
 }
 // Fills the `size`-square destination rect at (dstX,dstY) from a source chart of texels whose first texel is
 // (originX,originY), `texel` source texels per destination texel: the static atlas chart into a work slot, scaled to
 // the work resolution. The shader clamps outside sourceRect, so a chart that does not span the work rect stays valid.
 void DrawDepthResampleTo( ITexture *dst, int dstX, int dstY, int size, ITexture *src,
-	const Vector2D &texel, const Vector2D &origin, const uint32 rect[4], float bias = 0, float slope = 0 )
+	const Vector2D &texel, const Vector2D &origin, const uint32 rect[4], float bias = 0, float slope = 0,
+	ShadowRing_t ring = {} )
 {
 	CMatRenderContextPtr context( materials );
 	PIXEVENT( context, "Shadow depth chart resample" );
@@ -2134,24 +2346,22 @@ void DrawDepthResampleTo( ITexture *dst, int dstX, int dstY, int size, ITexture 
 	// SV_Position is absolute in the destination target: the destination's corner in source texels is origin.
 	g_ResampleTexel->SetVecValue( texel.x, texel.y, origin.x-texel.x*dstX, origin.y-texel.y*dstY );
 	g_ResampleRect->SetVecValue( float( rect[0] ), float( rect[1] ), float( rect[0] + rect[2] - 1 ), float( rect[1] + rect[2] - 1 ) );
-	g_ResampleBias->SetVecValue( bias, slope, 0, 0 );
+	g_ResampleBias->SetVecValue( bias, slope, float( ring.x ), float( ring.y ) );
 	DrawShadowTriangle( context, g_DepthResample );
 	context->PopRenderTargetAndViewport();
 }
-void DrawDepthResample( ITexture *dst, int size, ITexture *src, const Vector2D &texel, const Vector2D &origin, const uint32 rect[4] )
-{
-	DrawDepthResampleTo( dst, 0, 0, size, src, texel, origin, rect );
-}
 
-void CopyDepthRectTo( CShadowViewData &data, ShadowPage dst, int dstX, int dstY, ShadowPage src, int srcX, int srcY, int width, int height )
+void CopyDepthRectTo( CShadowViewData &data, ShadowPage dst, int dstX, int dstY, ShadowPage src, int srcX,
+	int srcY, int width, int height, const ShadowTileRect_t *chart = nullptr, const ShadowRestoreBatch_t *batch = nullptr )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::CopyDepthRect", "Shadowmaps" );
 	data.Lease( dst );
 	data.Lease( src );
-	DrawDepthRestore( dst, dstX, dstY, src, srcX, srcY, width, height );
+	DrawDepthRestore( dst, dstX, dstY, src, srcX, srcY, width, height, chart, batch );
+	const uint64 pixels = batch ? batch->pixels : width * height;
 	++data.stats.depthCopies;
-	data.stats.depthCopyPixels+=uint64(width)*height;
-	g_FrameDepthCopyPixels+=uint64(width)*height;
+	data.stats.depthCopyPixels += pixels;
+	g_FrameDepthCopyPixels += pixels;
 }
 void CopyDepthRect( CShadowViewData &data, ShadowPage dst, ShadowPage src, int x, int y, int width, int height = 0 )
 {
@@ -2175,9 +2385,7 @@ struct ShadowRigidEntityKey_t
 struct ShadowRigidMaterialKey_t
 {
 	IMaterial *material;
-	ITexture *texture;
-	int alphaTest, translucent, noCull, noDraw, frame, shader;
-	float alphaReference;
+	int noCull, noDraw, shader;
 };
 // Model-level half of clean-depth admission: rigid static-prop studio geometry with no flex, material proxy or
 // $treesway. Rereading every material each frame cost ~20 ms on c1m1, so it is cached per model across frames.
@@ -2244,18 +2452,30 @@ RigidDrawClass_t RigidDrawClass( const std::type_info &type )
 	return entry.result;
 }
 
-bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMapSceneCaster_t &caster )
+// Model material lists are shared by instances. Sample once per collection, not across frames or redraws.
+// Offsets address already certified bytes in the same collection, even if its vector subsequently grows.
+struct RigidMaterialSample_t
+{
+	const model_t *model;
+	int first, bytes;
+};
+
+bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, ShadowMapSceneCaster_t &caster,
+	RigidMaterialSample_t ( &samples )[256] )
 {
 	IClientRenderable *renderable=caster.renderable;
 	IClientUnknown *unknown=renderable->GetIClientUnknown();
 	C_BaseEntity *entity=unknown ? unknown->GetBaseEntity() : NULL;
+	if ( !entity ) return false;
+	const RigidDrawClass_t drawClass=RigidDrawClass(typeid(*entity));
+	if ( drawClass==RIGID_OTHER ) return false;
 	const model_t *model=renderable->GetModel();
 	// Engine static props not admitted to clean depth, custom renderables,
 	// ropes, particles and details have no certified standard entity draw.
 	// A plain move parent only composes the entity's own transform, which the key records (and whose change
 	// reaches this entity through the hierarchy's invalidation like its own movement). An attachment parent or a
 	// bone merge takes the pose from the parent's bones, which no key field covers.
-	if ( caster.staticProp || !entity || !model || renderable!=entity->GetClientRenderable() ||
+	if ( !model || renderable!=entity->GetClientRenderable() ||
 		renderable->GetRenderClipPlane() || entity->IsFollowingEntity() ||
 		( entity->GetMoveParent() && ( entity->GetParentAttachment() || entity->IsEffectActive(EF_BONEMERGE) ) ) ||
 		entity->GetRenderFX()!=kRenderFxNone || entity->GetRenderMode()!=kRenderNormal ) return false;
@@ -2264,8 +2484,6 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 	if ( entityHandle.Get()!=entity ) return false;
 	static ConVarRef collisionWireframe("vcollide_wireframe"), materialWireframe("mat_wireframe"), renderBoxes("r_drawrenderboxes");
 	if ( collisionWireframe.GetBool() || materialWireframe.GetInt() || renderBoxes.GetInt() ) return false;
-	const RigidDrawClass_t drawClass=RigidDrawClass(typeid(*entity));
-	if ( drawClass==RIGID_OTHER ) return false;
 	int modelType=modelinfo->GetModelType(model);
 	C_BaseAnimating *animating=NULL;
 	if ( modelType==mod_studio )
@@ -2290,6 +2508,8 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 	else if ( modelType!=mod_brush || drawClass!=RIGID_BRUSH )
 		return false;
 
+	RigidMaterialSample_t &sample = samples[( reinterpret_cast<uintp>( model ) >> 5 ) % ARRAYSIZE( samples )];
+	if ( sample.model == model && sample.bytes < 0 ) return false;
 	ShadowRigidEntityKey_t key;
 	memset(&key,0,sizeof(key));
 	key.model=model; memcpy(&key.renderToWorld,&renderable->RenderableToWorldTransform(),sizeof(key.renderToWorld));
@@ -2308,6 +2528,18 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 	// Sequence/cycle/pose/controllers/hitbox state cannot deform this geometry.
 	// Including those unrelated clocks would spuriously invalidate rigid depth.
 	AppendRigidKey(content,key);
+	// The draw path must check the live model against the one whose geometry we inspected.
+	caster.standardRigidStudio = animating ? model : nullptr;
+	if ( sample.model == model )
+	{
+		if ( sample.bytes )
+		{
+			const int dest = content.AddMultipleToTail( sample.bytes );
+			memcpy( content.Base() + dest, content.Base() + sample.first, sample.bytes );
+		}
+		return true;
+	}
+	sample = { model, content.Count(), -1 };
 	static CUtlVector<IMaterial *> modelMaterials;
 	int count=modelinfo->GetModelMaterialCount(model);
 	modelMaterials.SetCount(count);
@@ -2315,7 +2547,9 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 	for ( int i=0;i<count;++i )
 	{
 		IMaterial *material=modelMaterials[i];
-		if ( !material || material->HasProxy() ) return false;
+		// Texture pixels have no mutation revision; even equal frame/reference can't certify a cutout.
+		if ( !material || material->HasProxy() || material->IsAlphaTested() || material->IsTranslucent() )
+			return false;
 		bool found=false;
 		IMaterialVar *sway=material->FindVar("$treesway",&found,false);
 		if ( found && sway->GetIntValue()!=0 ) return false;
@@ -2331,43 +2565,34 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 		else if ( !V_stricmp(shader,"PBR_LightmappedGeneric") ) m.shader=5;
 		else if ( !V_stricmp(shader,"Black") ) m.shader=6; // Opaque flat black (tools/toolsblack); no deformation.
 		else return false; // Unversioned custom/deforming shader geometry.
-		m.alphaTest=material->IsAlphaTested(); m.translucent=material->IsTranslucent();
 		m.noCull=material->IsTwoSided(); m.noDraw=material->GetMaterialVarFlag(MATERIAL_VAR_NO_DRAW);
-		if ( m.alphaTest )
-		{
-			IMaterialVar *texture=material->FindVar("$basetexture",&found,false);
-			if ( found && texture->IsTexture() ) m.texture=texture->GetTextureValue();
-			IMaterialVar *frame=material->FindVar("$frame",&found,false);
-			if ( found ) m.frame=frame->GetIntValue();
-			IMaterialVar *reference=material->FindVar("$AlphaTestReference",&found,false);
-			if ( found ) m.alphaReference=reference->GetFloatValue();
-		}
 		AppendRigidKey(content,m);
-		// Texture pixels have no public mutation revision (Download/SwapContents).
-		// Even equal texture/frame/reference cannot certify a cutout silhouette.
-		if ( m.alphaTest || m.translucent ) return false;
 	}
+	sample.bytes = content.Count() - sample.first;
 	return true;
 }
-void CollectRigidCasterContent( CShadowViewData &data, ShadowMapSceneCaster_t &caster )
+void CollectRigidCasterContent( CShadowViewData &data, ShadowMapSceneCaster_t &caster,
+	RigidMaterialSample_t ( &samples )[256] )
 {
-	ShadowChartCaster_t key;
-	key.renderable=caster.renderable; key.immutable=caster.immutable; key.staticProp=caster.staticProp;
+	ShadowCasterProofs_t &proofs = data.ownedProofs;
+	ShadowChartCaster_t &key = proofs.keys[proofs.keys.AddToTail()];
+	key.renderable=caster.renderable; key.staticProp=caster.staticProp;
 	key.casterIndex=data.casters.Count();
-	key.contentFirst=data.casterContent.Count(); key.contentBytes=0;
-	key.certified=!caster.immutable && BuildRigidCasterContent(data.casterContent,caster);
+	key.contentFirst=proofs.content.Count(); key.contentBytes=0;
+	key.certified = !caster.staticProp && BuildRigidCasterContent( proofs.content, caster, samples );
 	key.stableAtCommit=false; key.layerRigid=false; key.culled=false; caster.rigid=false; caster.culled=false;
 	C_BaseEntity *entity=key.certified ? caster.renderable->GetIClientUnknown()->GetBaseEntity() : NULL;
 	key.entity=entity;
 	key.notificationRevision=entity ? entity->GetShadowDepthRevision() : 0;
 	key.registrationRevision=entity ? entity->GetShadowDepthRegistrationRevision() : 0;
-	if ( key.certified ) key.contentBytes=data.casterContent.Count()-key.contentFirst;
+	if ( key.certified ) key.contentBytes=proofs.content.Count()-key.contentFirst;
 	else
 	{
-		data.casterContent.SetCountNonDestructively(key.contentFirst);
-		if ( !caster.immutable ) ++data.stats.uncertifiedCasters;
+		caster.standardRigidStudio = nullptr;
+		if ( proofs.content.Count() != key.contentFirst )
+			proofs.content.SetCountNonDestructively(key.contentFirst);
+		++data.stats.uncertifiedCasters;
 	}
-	data.casterKeys.AddToTail(key);
 }
 
 class CCollectCasters : public IShadowCasterSink
@@ -2375,20 +2600,29 @@ class CCollectCasters : public IShadowCasterSink
 public:
 	CCollectCasters( CShadowViewData &data ) : m_Data(data)
 	{ m_Data.casterContentGeneration=g_CasterContentGeneration; }
-	virtual void Add( IClientRenderable *renderable, bool isStaticProp )
+	void ResetMaterials() { memset( m_Samples, 0, sizeof( m_Samples ) ); }
+	void Add( IClientRenderable *renderable, bool isStaticProp, const Vector &mins, const Vector &maxs ) override
 	{
 		ShadowMapSceneCaster_t caster;
 		caster.renderable=renderable; caster.staticProp=isStaticProp;
 		caster.skyRegion=ShadowMapsDX12_CasterSkyRegion(renderable);
-		renderable->GetRenderBoundsWorldspace(caster.mins,caster.maxs);
+		caster.mins = mins;
+		caster.maxs = maxs;
 		// Only engine static props with immutable geometry AND opacity can enter
 		// clean depth. Brush entities, skinned/morphed models and proxies always move.
 		caster.immutable=isStaticProp && ShadowModelImmutable(renderable->GetModel());
-		CollectRigidCasterContent(m_Data,caster);
+		if ( caster.immutable )
+		{
+			caster.rigid = caster.culled = false;
+			m_Data.ownedImmutable.geometry.AddToTail( caster );
+			return;
+		}
+		CollectRigidCasterContent( m_Data, caster, m_Samples );
 		m_Data.casters.AddToTail(caster);
 	}
 private:
 	CShadowViewData &m_Data;
+	RigidMaterialSample_t m_Samples[256] = {};
 };
 
 struct ShadowCasterSnapshot_t
@@ -2398,9 +2632,10 @@ struct ShadowCasterSnapshot_t
 	uint32 mapGeneration, staticGeneration, uncertifiedCasters;
 	uint64 registrationGeneration, contentGeneration;
 	ShadowCasterVolume_t query;
-	CUtlVector<ShadowMapSceneCaster_t> casters;
-	CUtlVector<ShadowChartCaster_t> keys;
-	CUtlVector<unsigned char> content;
+	CUtlVector<ShadowMapSceneCaster_t> casters, partialGeometry;
+	bool sharedGeometry = false;
+	uint64 staticRevision = 0;
+	ShadowCasterProofs_t proofs;
 };
 ShadowCasterSnapshot_t g_CasterSnapshot;
 // Certified rigid casters of the last main-view query, i.e. the casters a static chart can draw. A move only dirties
@@ -2417,7 +2652,7 @@ struct StaticCasterStream_t
 {
 	uint32 map=0, generation=0;
 	uint64 revision=0;
-	CUtlVector<ShadowMapSceneCaster_t> geometry;
+	ImmutableShadowSet_t props;
 	CUtlVector<ClientRenderHandle_t> exceptions;
 };
 StaticCasterStream_t g_StaticCasterStream;
@@ -2425,9 +2660,11 @@ StaticCasterStream_t g_StaticCasterStream;
 void CollectSpatialCasters( CShadowViewData &data, const ShadowCasterVolume_t &query, bool validate )
 {
 	IClientLeafSystem *leaf=ClientLeafSystem();
-	const Vector worldMin(MIN_COORD_FLOAT,MIN_COORD_FLOAT,MIN_COORD_FLOAT);
-	const Vector worldMax(MAX_COORD_FLOAT,MAX_COORD_FLOAT,MAX_COORD_FLOAT);
-	const bool whole=!validate && !query.m_nPlaneCount && query.m_vecMins==worldMin && query.m_vecMaxs==worldMax;
+	Vector worldMin( MIN_COORD_FLOAT, MIN_COORD_FLOAT, MIN_COORD_FLOAT );
+	Vector worldMax( MAX_COORD_FLOAT, MAX_COORD_FLOAT, MAX_COORD_FLOAT );
+	// Refining static charts can expand the query beyond the world without changing the BSP walk.
+	const bool whole = !validate && !query.m_nPlaneCount && worldMin.WithinAABox( query.m_vecMins, query.m_vecMaxs ) &&
+		worldMax.WithinAABox( query.m_vecMins, query.m_vecMaxs );
 	const uint64 revision=leaf->StaticCasterRevision();
 	const uint32 generation=g_StaticGeneration;
 	StaticCasterStream_t &stream=g_StaticCasterStream;
@@ -2437,33 +2674,34 @@ void CollectSpatialCasters( CShadowViewData &data, const ShadowCasterVolume_t &q
 		leaf->EnumerateDynamicShadowCasters(query,sink,stream.exceptions);
 		// A callback can remove or reclassify a prop. Don't consume even a
 		// single retained pointer if the generation moved during collection.
-		bool valid=revision==leaf->StaticCasterRevision() && generation==g_StaticGeneration;
-		for ( int i=0;valid && i<data.casters.Count();++i ) valid=!data.casters[i].immutable;
-		if ( valid )
+		if ( revision == leaf->StaticCasterRevision() && generation == g_StaticGeneration &&
+			data.ownedImmutable.geometry.IsEmpty() )
 		{
-			for ( int i=0;i<stream.geometry.Count();++i )
-			{
-				ShadowMapSceneCaster_t caster=stream.geometry[i];
-				CollectRigidCasterContent(data,caster);
-				data.casters.AddToTail(caster);
-			}
+			data.immutable = &stream.props;
 			return;
 		}
-		data.casters.RemoveAll(); data.casterKeys.RemoveAll(); data.casterContent.RemoveAll();
+		data.ownedImmutable.geometry.RemoveAll();
+		data.casters.RemoveAll(); data.ownedProofs.keys.RemoveAll(); data.ownedProofs.content.RemoveAll();
 		data.stats.uncertifiedCasters=0; data.casterContentGeneration=g_CasterContentGeneration;
+		sink.ResetMaterials();
 	}
 	leaf->EnumerateShadowCasters(query,sink);
 	if ( !whole || generation!=g_StaticGeneration || revision!=leaf->StaticCasterRevision() ) return;
-	stream.geometry.RemoveAll();
+	stream.map = 0;
 	CLargeVarBitVec retained;
 	retained.Resize(INVALID_CLIENT_RENDER_HANDLE+1,true);
-	for ( int i=0;i<data.casters.Count();++i )
+	for ( const auto &caster : data.ownedImmutable.geometry )
 	{
-		const ShadowMapSceneCaster_t &caster=data.casters[i];
-		if ( !caster.immutable ) continue;
-		retained.Set(caster.renderable->RenderHandle());
-		stream.geometry.AddToTail(caster);
+		// Only retain geometry common to every world-covering query. Out-of-world registrations
+		// must still pass the exact volume test, even when a later query shrinks back to the world.
+		for ( int axis = 0; axis < 3; ++axis )
+			if ( caster.maxs[axis] < worldMin[axis] || caster.mins[axis] > worldMax[axis] )
+				return;
+		retained.Set( caster.renderable->RenderHandle() );
 	}
+	stream.props.geometry.Swap( data.ownedImmutable.geometry );
+	stream.props.blocks.Build( stream.props.geometry );
+	data.immutable = &stream.props;
 	leaf->GetShadowPropCandidates(stream.exceptions);
 	int n=0;
 	for ( int i=0;i<stream.exceptions.Count();++i )
@@ -2478,6 +2716,7 @@ void CollectReceiverCasters( CShadowViewData &data, const ShadowCasterVolume_t &
 	static ConVarRef validateCasters("r_shadowmap_validate_casters");
 	bool reuse=snapshot.frame==gpGlobals->framecount && snapshot.mapGeneration==g_MapGeneration &&
 		snapshot.staticGeneration==g_StaticGeneration && snapshot.registrationGeneration==g_CasterRegistrationGeneration &&
+		snapshot.staticRevision == ClientLeafSystem()->StaticCasterRevision() &&
 		snapshot.contentGeneration==g_CasterContentGeneration &&
 		snapshot.query.m_vecMins==query.m_vecMins && snapshot.query.m_vecMaxs==query.m_vecMaxs &&
 		snapshot.query.m_nPlaneCount==query.m_nPlaneCount && !validateCasters.GetBool();
@@ -2488,8 +2727,14 @@ void CollectReceiverCasters( CShadowViewData &data, const ShadowCasterVolume_t &
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::ReuseFrameCasters", "Shadowmaps" );
 		data.casters.CopyArray(snapshot.casters.Base(),snapshot.casters.Count());
-		data.casterKeys.CopyArray(snapshot.keys.Base(),snapshot.keys.Count());
-		data.casterContent.CopyArray(snapshot.content.Base(),snapshot.content.Count());
+		if ( snapshot.sharedGeometry )
+			data.immutable = &g_StaticCasterStream.props;
+		else
+		{
+			data.ownedImmutable.geometry.CopyArray( snapshot.partialGeometry.Base(), snapshot.partialGeometry.Count() );
+			data.ownedImmutable.blocks.Build( data.ownedImmutable.geometry );
+		}
+		data.proofs = &snapshot.proofs;
 		data.casterContentGeneration=snapshot.contentGeneration;
 		data.stats.uncertifiedCasters=snapshot.uncertifiedCasters;
 		return;
@@ -2498,6 +2743,8 @@ void CollectReceiverCasters( CShadowViewData &data, const ShadowCasterVolume_t &
 	const uint64 registrationGeneration=g_CasterRegistrationGeneration;
 	const uint32 staticGeneration=g_StaticGeneration;
 	CollectSpatialCasters(data,query,validateCasters.GetBool());
+	if ( data.immutable == &data.ownedImmutable )
+		data.ownedImmutable.blocks.Build( data.ownedImmutable.geometry );
 	// Bounds callbacks can invalidate the proof during enumeration. Never
 	// publish a partial snapshot under the newer generation.
 	if ( data.casterContentGeneration!=g_CasterContentGeneration ||
@@ -2509,12 +2756,19 @@ void CollectReceiverCasters( CShadowViewData &data, const ShadowCasterVolume_t &
 	snapshot.registrationGeneration=registrationGeneration; snapshot.contentGeneration=g_CasterContentGeneration;
 	snapshot.uncertifiedCasters=data.stats.uncertifiedCasters;
 	snapshot.casters.CopyArray(data.casters.Base(),data.casters.Count());
-	snapshot.keys.CopyArray(data.casterKeys.Base(),data.casterKeys.Count());
-	snapshot.content.CopyArray(data.casterContent.Base(),data.casterContent.Count());
+	snapshot.staticRevision = ClientLeafSystem()->StaticCasterRevision();
+	snapshot.sharedGeometry = data.immutable == &g_StaticCasterStream.props;
+	if ( !snapshot.sharedGeometry )
+		snapshot.partialGeometry.CopyArray( data.immutable->geometry.Base(), data.immutable->geometry.Count() );
+	// All face consumers finish on the producer before the next view replaces the snapshot.
+	// Publish by swapping buffers, so neither main nor viewmodel copies the map's rigid keys.
+	snapshot.proofs.keys.Swap( data.ownedProofs.keys );
+	snapshot.proofs.content.Swap( data.ownedProofs.content );
+	data.proofs = &snapshot.proofs;
 	snapshot.frame=gpGlobals->framecount;
 	g_StaticLayerCasters.RemoveAll();
 	for ( int i=0;i<data.casters.Count();++i )
-		if ( !data.casters[i].immutable && data.casterKeys[i].certified )
+		if ( data.proofs->keys[i].certified )
 			g_StaticLayerCasters.Insert(data.casters[i].renderable,0);
 }
 
@@ -2558,7 +2812,6 @@ bool DistributeCasters( CShadowViewData &data )
 	VPROF_BUDGET( "ShadowMapsDX12::DistributeCasters", "Shadowmaps" );
 	data.casterRanges.SetCount(data.relevant.Count()*2);
 	data.dynamicIndices.RemoveAll();
-	data.immutableIndices.RemoveAll();
 	// A plane-free influence containing the aggregate caster AABB accepts
 	// every caster using exactly the original per-axis intersection predicate.
 	Vector casterMins(FLT_MAX,FLT_MAX,FLT_MAX), casterMaxs(-FLT_MAX,-FLT_MAX,-FLT_MAX);
@@ -2569,11 +2822,6 @@ bool DistributeCasters( CShadowViewData &data )
 	for ( int c=0;c<data.casters.Count();++c )
 	{
 		const ShadowMapSceneCaster_t &caster=data.casters[c];
-		if ( caster.immutable )
-		{
-			data.immutableIndices.AddToTail(c);
-			continue;
-		}
 		if ( data.excludeLocalBody && !caster.staticProp )
 		{
 			IClientUnknown *unknown = caster.renderable->GetIClientUnknown();
@@ -2586,6 +2834,7 @@ bool DistributeCasters( CShadowViewData &data )
 		for ( int a=0;a<3 && validBounds;++a ) validBounds=caster.mins[a]<=caster.maxs[a];
 		AddBounds(casterMins,casterMaxs,caster.mins,caster.maxs);
 	}
+	data.dynamicBlocks.Build( data.casters, &data.dynamicIndices );
 	int completeFirst=-1;
 	for ( int l=0;l<data.relevant.Count();++l )
 	{
@@ -2597,11 +2846,13 @@ bool DistributeCasters( CShadowViewData &data )
 		const LocalLight_t &local=LightByOwner(data.relevant[l]);
 		const ShadowMapInfluenceVolume_t &volume=local.influence;
 		const Vector origin(local.selected.origin[0],local.selected.origin[1],local.selected.origin[2]);
-		bool housed=false;
-		for ( int c=0;c<data.casters.Count() && !housed;++c ) housed=ShadowCasterHousesLight(data.casters[c],origin);
-		bool complete=local.projectedRow < 0 && !housed && validBounds && volume.planeCount==0;
+		bool complete = local.projectedRow < 0 && validBounds && volume.planeCount == 0;
 		for ( int a=0;a<3 && complete;++a )
 			complete=casterMins[a]>=volume.mins[a] && casterMaxs[a]<=volume.maxs[a];
+		// Immutable fixtures are filtered separately in RenderDepth. Only test the dynamic
+		// candidates here, after volume rejection unless we can reuse the entire list.
+		for ( int i = 0; complete && i < data.dynamicIndices.Count(); ++i )
+			complete = !ShadowCasterHousesLight( data.casters[data.dynamicIndices[i]], origin );
 		if ( complete )
 		{
 			int count=data.dynamicIndices.Count(), first=completeFirst;
@@ -2618,18 +2869,18 @@ bool DistributeCasters( CShadowViewData &data )
 		uint32 first=data.casterIndices.Count();
 		// Cube candidates are gathered once here, then classified into expanded
 		// face frusta by HasDynamic and the scene draw, not re-enumerated six times.
-		for ( int i=0;i<data.dynamicIndices.Count();++i )
+		if ( data.dynamicIndices.Count() > INT_MAX - data.casterIndices.Count() )
+			return Fail( SHADOWMAP_ERR_RESIDENCY );
+		data.dynamicBlocks.Query( CasterVolume( volume ), data.dynamicIndices.Count(), [&]( int i )
 		{
-			int c=data.dynamicIndices[i];
-			const ShadowMapSceneCaster_t &caster=data.casters[c];
-			if ( !ShadowMapScene_VolumeIntersectsBox(volume,caster.mins,caster.maxs) ) continue;
-			if ( local.projectedRow >= 0 && ProjectedCasterSkipped( local, caster ) ) continue;
-			if ( housed && ShadowCasterHousesLight(caster,origin) ) continue;
-			if ( data.casterIndices.Count()==INT_MAX ) return Fail(SHADOWMAP_ERR_RESIDENCY);
-			data.casterIndices.AddToTail(c);
-		}
+			const int c = data.dynamicIndices[i];
+			const auto &caster = data.casters[c];
+			if ( !ShadowMapScene_VolumeIntersectsBox( volume, caster.mins, caster.maxs ) ) return;
+			if ( local.projectedRow >= 0 && ProjectedCasterSkipped( local, caster ) ) return;
+			if ( !ShadowCasterHousesLight( caster, origin ) ) data.casterIndices.AddToTail( c );
+		} );
 		data.casterRanges[2*l]=first;
-		data.casterRanges[2*l+1]=data.casterIndices.Count()-first;
+		data.casterRanges[2*l+1] = data.casterIndices.Count() - first;
 	}
 	return true;
 }
@@ -2677,6 +2928,7 @@ void ResetCascadeTargets( SunCascadeTargets_t &sun )
 {
 	DestroyTarget(sun.clean); DestroyTarget(sun.work); DestroyTarget(sun.rigid); sun.size=0;
 	for ( int c=0;c<4;++c ) { sun.caches[c]=ShadowCache_t(); sun.fits[c]=SunCascadeFit_t(); sun.volumes[c]=ShadowCasterVolume_t(); }
+	for ( auto &storage : sun.storage ) storage = CascadeStorage_t();
 }
 void ResetSunTargets()
 {
@@ -3054,7 +3306,7 @@ bool LocalShadowsMovingCaster( const LocalLight_t &local )
 	for ( int i=0;i<snapshot.casters.Count();++i )
 	{
 		const ShadowMapSceneCaster_t &caster=snapshot.casters[i];
-		if ( caster.immutable || snapshot.keys[i].certified ) continue;
+		if ( snapshot.proofs.keys[i].certified ) continue;
 		if ( !ShadowMapScene_VolumeIntersectsBox(local.influence,caster.mins,caster.maxs) ) continue;
 		if ( !region || !CasterCulled(cull,caster) ) return true;
 	}
@@ -3071,7 +3323,6 @@ int ChartCasterCompare( const ShadowChartCaster_t *a, const ShadowChartCaster_t 
 {
 	uintp x=(uintp)a->renderable,y=(uintp)b->renderable;
 	if ( x!=y ) return x<y ? -1 : 1;
-	if ( a->immutable!=b->immutable ) return a->immutable ? 1 : -1;
 	return a->staticProp==b->staticProp ? 0 : a->staticProp ? 1 : -1;
 }
 struct ShadowFaceJob_t
@@ -3089,17 +3340,21 @@ void CollectFaceJob( ShadowFaceJob_t &job )
 	out.drawOrder.RemoveAll();
 	int count=data.drawCandidateFirst>=0 ? data.drawCandidateCount : data.dynamicIndices.Count();
 	bool ordered=true;
-	for ( int i=0;i<count;++i )
+	auto collect = [&]( int i )
 	{
 		int index=data.drawCandidateFirst>=0 ? data.casterIndices[data.drawCandidateFirst+i] : data.dynamicIndices[i];
 		const ShadowMapSceneCaster_t &caster=data.casters[index];
-		if ( !BoxInVolume(*job.volume,caster.mins,caster.maxs) ) continue;
+		if ( !BoxInVolume(*job.volume,caster.mins,caster.maxs) ) return;
 		out.drawOrder.AddToTail(index);
-		ShadowChartCaster_t entry=data.casterKeys[index];
+		ShadowChartCaster_t entry=data.proofs->keys[index];
 		entry.culled=data.cullCasters && CasterCulled(data.casterCull,caster);
 		if ( out.keys.Count() && ChartCasterCompare(&out.keys.Tail(),&entry)>0 ) ordered=false;
 		out.keys.AddToTail(entry);
-	}
+	};
+	if ( data.drawCandidateFirst < 0 )
+		data.dynamicBlocks.Query( *job.volume, count, collect );
+	else
+		for ( int i = 0; i < count; ++i ) collect( i );
 	if ( !ordered )
 		std::sort( out.keys.Base(), out.keys.Base()+out.keys.Count(),
 			[]( const ShadowChartCaster_t &a, const ShadowChartCaster_t &b ) { return ChartCasterCompare(&a,&b)<0; } );
@@ -3147,7 +3402,7 @@ bool ReuseCommittedChart( const CShadowViewData &data, const ShadowCache_t &cach
 			( projected && ( old.notificationRevision != now.notificationRevision ||
 				old.registrationRevision != now.registrationRevision ) ) ||
 			old.contentBytes!=now.contentBytes ||
-			memcmp(cache.content.Base()+old.contentFirst,data.casterContent.Base()+now.contentFirst,now.contentBytes) ) return false;
+			memcmp(cache.content.Base()+old.contentFirst,data.proofs->content.Base()+now.contentFirst,now.contentBytes) ) return false;
 	}
 	return true;
 }
@@ -3170,7 +3425,7 @@ void CaptureChartContent( CShadowViewData &data, ShadowCache_t &cache, ShadowPag
 			const ShadowChartCaster_t &old=cache.dynamicCasters[oldIndex++];
 			key.stableAtCommit=key.certified && old.certified && key.registrationRevision==old.registrationRevision &&
 				key.contentBytes==old.contentBytes &&
-				!memcmp(cache.content.Base()+old.contentFirst,data.casterContent.Base()+source,key.contentBytes);
+				!memcmp(cache.content.Base()+old.contentFirst,data.proofs->content.Base()+source,key.contentBytes);
 			// A key that changed at the previous commit is still an overlay
 			// input, even if this one sample happens to coincide (tick cadence).
 			key.layerRigid=key.stableAtCommit && old.stableAtCommit;
@@ -3182,15 +3437,15 @@ void CaptureChartContent( CShadowViewData &data, ShadowCache_t &cache, ShadowPag
 		if ( key.contentBytes )
 		{
 			int first=cache.pendingContent.AddMultipleToTail(key.contentBytes);
-			memcpy(cache.pendingContent.Base()+first,data.casterContent.Base()+source,key.contentBytes);
+			memcpy(cache.pendingContent.Base()+first,data.proofs->content.Base()+source,key.contentBytes);
 		}
 		cache.pendingDynamicCasters.AddToTail(key);
 	}
 }
-void AddReportVolume( CShadowViewData &data, int id, const ShadowCasterVolume_t &volume )
+void AddReportVolume( CShadowViewData &data, int id, const ShadowCasterVolume_t &volume, int cubeFace = -1 )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::AddReportVolume", "Shadowmaps" );
-	ShadowVolumeReport_t report; report.light=id; report.volume=volume; data.volumes.AddToTail(report);
+	data.volumes.AddToTail( ShadowVolumeReport_t{ id, cubeFace, volume } );
 }
 
 // height 0: square. The static sun work target is taller: its sun-sky tile lies below the chart (UpdateSunSkyTile).
@@ -3446,7 +3701,8 @@ bool UpdateSunSkyTile( CShadowViewData &data, ShadowCache_t &cache )
 bool RenderDepth( CShadowViewData &data, ShadowPage target, int x, int y, int size,
 	const CViewSetup &lightView, const ShadowCasterVolume_t &volume, bool clear, bool world, bool immutable, bool dynamic, bool detail,
 	bool orientedDetail = false, ShadowMapDynamicLayer_t dynamicLayer = SHADOWMAP_DYNAMIC_ALL,
-	ShadowMapDepthFootprint_t *footprint = NULL, CShadowMapRopeFootprint *ropeFootprint = NULL, const DX12ShadowSkyClip *skyClip = NULL )
+	ShadowMapDepthFootprint_t *footprint = NULL, CShadowMapRopeFootprint *ropeFootprint = NULL,
+	const DX12ShadowSkyClip *skyClip = NULL, const ShadowTileRect_t *strip = NULL )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::RenderDepth", "Shadowmaps" );
 	data.Lease( target );
@@ -3455,37 +3711,40 @@ bool RenderDepth( CShadowViewData &data, ShadowPage target, int x, int y, int si
 	ShadowMapDepthScene_t scene;
 	scene.lightView=lightView; scene.receiverView=data.receiver; scene.volume=volume; scene.detail=data.detail; scene.detail.m_nShadowSkyRegion=skyClip ? data.sunSkyRegion : -1;
 	scene.casters=&data.casters; scene.passMaterials=g_PassMaterials; scene.casterDraw=g_CasterDraw; scene.target=target;
-	// Clean depth already retains the static world/props across frames. Don't
-	// distribute those props to every moving overlay; gather them on a clean
-	// miss only. All faces of a local share its ordered influence candidates.
+	// Immutable geometry is queried only on a clean miss, against the actual light face or sun cascade.
 	Assert( !immutable || !dynamic );
 	scene.candidateIndices=&data.dynamicFaceDrawOrder;
 	if ( immutable )
 	{
-		scene.candidateIndices=&data.immutableIndices;
-		if ( data.cleanLight )
+		scene.casters = &data.immutable->geometry;
+		data.lightImmutableIndices.RemoveAll();
+		data.immutable->blocks.Query( volume, scene.casters->Count(), [&]( int index )
 		{
-			if ( !data.cleanLightCollected )
+			const auto &caster = ( *scene.casters )[index];
+			if ( !BoxInVolume( volume, caster.mins, caster.maxs ) ) return;
+			if ( data.cleanLight )
 			{
-				data.lightImmutableIndices.RemoveAll();
-				for ( int i=0;i<data.immutableIndices.Count();++i )
-				{
-					int index=data.immutableIndices[i];
-					const ShadowMapSceneCaster_t &caster=data.casters[index];
-					if ( data.projectedCasterLight && ProjectedCasterSkipped( *data.projectedCasterLight, caster ) )
-						continue;
-					if ( ShadowMapScene_VolumeIntersectsBox( *data.cleanLight, caster.mins, caster.maxs ) &&
-						!ShadowCasterHousesLight( caster, data.cleanLightOrigin ) )
-						data.lightImmutableIndices.AddToTail(index);
-				}
-				data.cleanLightCollected=true;
+				if ( !ShadowMapScene_VolumeIntersectsBox( *data.cleanLight, caster.mins, caster.maxs ) ||
+					ShadowCasterHousesLight( caster, data.cleanLightOrigin ) ) return;
+				if ( data.projectedCasterLight && ProjectedCasterSkipped( *data.projectedCasterLight, caster ) ) return;
 			}
-			scene.candidateIndices=&data.lightImmutableIndices;
-		}
+			data.lightImmutableIndices.AddToTail( index );
+		} );
+		scene.candidateIndices = &data.lightImmutableIndices;
 	}
 	scene.candidateFirst=0;
-	scene.candidateCount=(immutable || dynamic) ? scene.candidateIndices->Count() : 0;
+	scene.candidateCount = scene.candidateIndices ? ( dynamic || immutable ? scene.candidateIndices->Count() : 0 ) :
+		scene.casters->Count();
 	scene.x=x; scene.y=y; scene.size=size; scene.clear=clear;
+	if ( strip )
+	{
+		scene.stripX = strip->x0;
+		scene.stripY = strip->y0;
+		scene.stripWidth = strip->x1 - strip->x0;
+		scene.stripHeight = strip->y1 - strip->y0;
+		++data.stats.cascadeStrips;
+		data.stats.cascadeStripCasters += data.lightImmutableIndices.Count();
+	}
 	scene.drawWorld=world; scene.drawStatic=immutable; scene.drawDynamic=dynamic; scene.drawDetail=detail; scene.orientedDetail=orientedDetail; scene.instanceCasters=r_shadowmap_instancing.GetBool();
 	scene.dynamicLayer=dynamicLayer;
 	scene.overlayCasterDraws=dynamic ? &data.stats.overlayCasterDraws : NULL;
@@ -3623,20 +3882,158 @@ CShadowMapRopeFootprint *AcquireRopeFootprint( CUtlVector<CSmartPtr<CShadowMapRo
 	return record;
 }
 
+// A clean tile is exclusively world, immutable props and fixed detail. Only translate it when the
+// two orthographic projections agree in scale, orientation, depth and integer raster phase.
+struct CascadeScroll_t
+{
+	int dx, dy;
+	ShadowTileRect_t overlap;
+};
+
+bool PlanCascadeScroll( const ShadowCache_t &cache, const float *matrix, int side, CascadeScroll_t &scroll )
+{
+	for ( int i = 0; i < 16; ++i )
+		if ( i != 3 && i != 7 && i != 11 && matrix[i] != cache.matrix[i] ) return false;
+	// Changing the snapped XY center can perturb the dot product with travel by a few float ULPs.
+	if ( fabsf( matrix[11] - cache.matrix[11] ) * cache.depth[1] > 0.01f ) return false;
+	const float x = ( matrix[3] - cache.matrix[3] ) * ( 0.5f * side );
+	const float y = ( cache.matrix[7] - matrix[7] ) * ( 0.5f * side );
+	if ( !( fabsf( x ) < side && fabsf( y ) < side ) ) return false;
+	// RoundFloatToInt truncates on Win64. A two-texel translation can arrive as ±1.99998.
+	const int dx = int( roundf( x ) ), dy = int( roundf( y ) );
+	if ( fabsf( x - dx ) > 0.125f || fabsf( y - dy ) > 0.125f || ( !dx && !dy ) ) return false;
+	// Turns and teleports with little useful overlap are cheaper as a single new draw.
+	if ( ( side - abs( dx ) ) * ( side - abs( dy ) ) < side * side / 2 ) return false;
+	scroll.dx = dx;
+	scroll.dy = dy;
+	scroll.overlap = { MAX( dx, 0 ), MAX( dy, 0 ), side + MIN( dx, 0 ), side + MIN( dy, 0 ) };
+	return true;
+}
+
+bool RenderCascadeStrip( CShadowViewData &data, const ShadowCache_t &cache, ShadowPage work, int x, int y,
+	int side, const ShadowTileRect_t &rect, const DX12ShadowSkyClip *sky )
+{
+	// Crop the orthographic projection and viewport together. Depth and pixel centers are unchanged.
+	// The engine's ortho frustum uses increasing light-space Y, but atlas rows run top to bottom.
+	CViewSetup crop = cache.pendingView;
+	const float texel = cache.pendingDepth[2];
+	const float half = 0.5f * side;
+	crop.width = crop.m_nUnscaledWidth = rect.x1 - rect.x0;
+	crop.height = crop.m_nUnscaledHeight = rect.y1 - rect.y0;
+	crop.m_flAspectRatio = float( crop.width ) / crop.height;
+	VMatrix &projection = crop.m_matCustomProjMatrix;
+	projection[0][0] *= float( side ) / crop.width;
+	projection[1][1] *= float( side ) / crop.height;
+	projection[0][3] = float( side - rect.x0 - rect.x1 ) / crop.width;
+	projection[1][3] = float( rect.y0 + rect.y1 - side ) / crop.height;
+
+	// Include a raster guard in both the BSP and block queries, not in the pixels we actually write.
+	const int left = MAX( 0, rect.x0 - 2 ), right = MIN( side, rect.x1 + 2 );
+	const int top = MAX( 0, rect.y0 - 2 ), bottom = MIN( side, rect.y1 + 2 );
+	crop.m_OrthoLeft = ( left - half ) * texel;
+	crop.m_OrthoRight = ( right - half ) * texel;
+	crop.m_OrthoTop = ( half - bottom ) * texel;
+	crop.m_OrthoBottom = ( half - top ) * texel;
+	ShadowCasterVolume_t volume = cache.pendingVolume;
+	volume.m_Planes[0].m_Dist += left * texel;
+	volume.m_Planes[1].m_Dist += ( side - right ) * texel;
+	volume.m_Planes[2].m_Dist += ( side - bottom ) * texel;
+	volume.m_Planes[3].m_Dist += top * texel;
+	const Vector &u = volume.m_Planes[0].m_Normal, &v = volume.m_Planes[2].m_Normal;
+	const Vector &w = volume.m_Planes[4].m_Normal;
+	volume.m_vecMins.Init( FLT_MAX, FLT_MAX, FLT_MAX );
+	volume.m_vecMaxs.Init( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+	for ( int k = 0; k < 8; ++k )
+	{
+		const Vector corner = crop.origin + u * ( k & 1 ? crop.m_OrthoRight : crop.m_OrthoLeft ) +
+			v * ( k & 2 ? crop.m_OrthoBottom : crop.m_OrthoTop ) + w * ( k & 4 ? crop.zFar : crop.zNear );
+		AddBounds( volume.m_vecMins, volume.m_vecMaxs, corner, corner );
+	}
+	const Vector slack( 0.02f, 0.02f, 0.02f );
+	volume.m_vecMins -= slack;
+	volume.m_vecMaxs += slack;
+	AddReportVolume( data, -6, volume );
+	return RenderDepth( data, work, x, y, side, crop, volume, true, true, true, false,
+		DetailObjectSystem()->HasShadowCasters( volume, false ), false, SHADOWMAP_DYNAMIC_ALL, NULL, NULL, sky, &rect );
+}
+
+bool ScrollCascade( CShadowViewData &data, const ShadowCache_t &cache, ShadowPage clean, ShadowPage work,
+	int x, int y, int side, const CascadeScroll_t &scroll, const DX12ShadowSkyClip *sky, ShadowRing_t &ring )
+{
+	VPROF_BUDGET( "ShadowMapsDX12::ScrollCascade", "Shadowmaps" );
+	const ShadowTileRect_t &r = scroll.overlap;
+	const bool toroidal = r_shadowmap_csm_ring.GetBool();
+	const ShadowTileRect_t chart = { x, y, x + side, y + side };
+	const int width = r.x1 - r.x0, height = r.y1 - r.y0;
+	if ( toroidal )
+	{
+		ring.x = ( ring.x + side - scroll.dx ) % side;
+		ring.y = ( ring.y + side - scroll.dy ) % side;
+		CopyDepthRectTo( data, work, x + r.x0, y + r.y0, clean, x + r.x0 + ring.x, y + r.y0 + ring.y,
+			width, height, &chart );
+	}
+	else
+	{
+		Assert( !ring.Active() );
+		CopyDepthRectTo( data, work, x + r.x0, y + r.y0, clean, x + r.x0 - scroll.dx, y + r.y0 - scroll.dy,
+			width, height );
+	}
+	ShadowRestoreBatch_t exposed;
+	if ( scroll.dx )
+	{
+		const ShadowTileRect_t vertical = { r.x0 ? 0 : r.x1, 0, r.x0 ? r.x0 : side, side };
+		if ( !RenderCascadeStrip( data, cache, work, x, y, side, vertical, sky ) ) return false;
+		if ( toroidal ) exposed.Wrapped( vertical, side, ring );
+	}
+	if ( scroll.dy )
+	{
+		const ShadowTileRect_t horizontal = { r.x0, r.y0 ? 0 : r.y1, r.x1, r.y0 ? r.y0 : side };
+		if ( !RenderCascadeStrip( data, cache, work, x, y, side, horizontal, sky ) ) return false;
+		if ( toroidal ) exposed.Wrapped( horizontal, side, ring );
+	}
+	if ( ShadowWorkFailed() ) return false;
+	// Rasterize once in logical space (including sky clipping). Publish only the exposed pixels
+	// at their physical addresses before any moving caster touches work.
+	if ( toroidal )
+	{
+		Assert( exposed.pixels + width * height == side * side );
+		CopyDepthRectTo( data, clean, x, y, work, x + ( side - ring.x ) % side, y + ( side - ring.y ) % side,
+			side, side, &chart, &exposed );
+		data.stats.ringSavedPixels += uint64( width ) * height;
+	}
+	else
+		CopyDepthRect( data, clean, work, x, y, side );
+	++data.stats.cascadeScroll;
+	data.stats.cascadeReusePixels += uint64( r.x1 - r.x0 ) * ( r.y1 - r.y0 );
+	return !ShadowWorkFailed();
+}
+
 bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean, ShadowPage work,
-	int x, int y, int size, ShadowPage *rigid, int rigidWidth, int rigidHeight, const char *rigidName, int chartLight = -5, int chartFace = 0 )
+	int x, int y, int size, ShadowPage *rigid, int rigidWidth, int rigidHeight, const char *rigidName,
+	int chartLight = -5, int chartFace = 0, const CascadeScroll_t *scroll = nullptr, CascadeStorage_t *storage = nullptr )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::RenderChart", "Shadowmaps" );
 	if ( !cache.pending || cache.pendingReady ) return true;
 	bool baseRebuilt=!cache.pendingClean;
+	ShadowRing_t ring = storage && cache.pendingClean ? storage->ring : ShadowRing_t();
+	const ShadowTileRect_t chart = { x, y, x + size, y + size };
 	// Every caster pass of a sun chart (clean, rigid, overlay) is clipped by the same sky map.
 	DX12ShadowSkyClip skyClip, *sunSkyClip=NULL;
 	if ( chartLight<0 && BuildSunSkyClip(data,cache,chartLight,skyClip) ) sunSkyClip=&skyClip;
 	if ( ShadowWorkFailed() ) return false;
 	// Required work is synchronous; no throttling or deferred visible updates.
-	if ( !cache.pendingClean )
+	if ( scroll )
+	{
+		Assert( !cache.pendingClean && clean != work );
+		cache.rigidValid = false;
+		ring = storage->ring;
+		if ( !ScrollCascade( data, cache, clean, work, x, y, size, *scroll, sunSkyClip, ring ) ) return false;
+		cache.pendingClean = true;
+	}
+	else if ( !cache.pendingClean )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::RenderChart.CleanDepth", "Shadowmaps" );
+		if ( chartLight >= -4 && chartLight < 0 ) ++data.stats.cascadeFull;
 		cache.rigidValid=false;
 		// Moving casters belong to the work overlay, never to its reusable clean source.
 		if ( !RenderDepth(data,clean,x,y,size,cache.pendingView,cache.pendingVolume,true,true,true,false,
@@ -3649,7 +4046,7 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 	ShadowPage rigidTarget=rigid ? *rigid : nullptr;
 	cache.pendingRigidTarget=rigidTarget;
 	ShadowRigidChange_t change;
-	bool inputsUnchanged=rigid && PendingRigidInputsUnchanged(cache,&change);
+	bool inputsUnchanged = rigid && !scroll && PendingRigidInputsUnchanged( cache, &change );
 	bool matches=inputsUnchanged && rigidTarget && RigidLayerMatches(cache,rigidTarget,change);
 	// Do not build an extra layer for a currently changing chart. The normal
 	// complete overlay commits current keys while stable peers qualify for the
@@ -3669,7 +4066,8 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 				if ( !rigidTarget ) return Fail(SHADOWMAP_ERR_RESIDENCY);
 			}
 			baseRebuilt=true;
-			CopyDepthRect(data,rigidTarget,clean,x,y,size);
+			CopyDepthRectTo( data, rigidTarget, x, y, clean, x + ring.x, y + ring.y, size, size,
+				ring.Active() ? &chart : nullptr );
 			if ( ShadowWorkFailed() ) return false;
 			if ( cache.pendingRigidCasters && !RenderDepth(data,rigidTarget,x,y,size,cache.pendingView,cache.pendingVolume,
 				false,false,false,true,false,false,SHADOWMAP_DYNAMIC_RIGID,NULL,NULL,sunSkyClip) ) return false;
@@ -3696,6 +4094,8 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 	// clean/rigid base. Restore ONLY old pixels, then draw the whole new overlay.
 	const bool ropePending=cache.ropeFootprint.GetObject() && !cache.ropeFootprint->IsComplete();
 	ShadowTileRect_t previous={0,0,size,size};
+	ShadowMapDepthMask_t mask = {};
+	if ( storage ) mask = storage->mask;
 	if ( cache.footprintKnown ) previous=cache.footprint;
 	uint32 previousReasons=cache.footprintReasons;
 	bool ropeCovered=!ropePending;
@@ -3705,6 +4105,7 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 		previous.x0=MIN(previous.x0,rope.x0); previous.y0=MIN(previous.y0,rope.y0);
 		previous.x1=MAX(previous.x1,rope.x1); previous.y1=MAX(previous.y1,rope.y1);
 		previousReasons|=rope.reasons;
+		if ( storage ) mask.Include( size, rope.x0, rope.y0, rope.x1, rope.y1 );
 	}
 	else if ( ropePending )
 	{
@@ -3715,6 +4116,7 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 			previous.x1=MAX(previous.x1,rx1); previous.y1=MAX(previous.y1,ry1);
 			previousReasons|=ropeReasons|SHADOWMAP_FOOTPRINT_QUEUED_ROPE|(ropeFull?SHADOWMAP_FOOTPRINT_QUEUED_ROPE:0);
 			ropeCovered=true;
+			if ( storage ) mask.Include( size, rx0, ry0, rx1, ry1 );
 		}
 		else previousReasons|=SHADOWMAP_FOOTPRINT_ROPE|SHADOWMAP_FOOTPRINT_QUEUED_ROPE;
 	}
@@ -3730,16 +4132,25 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 	if ( partial ) restore=previous;
 	const int width=restore.x1-restore.x0, height=restore.y1-restore.y0;
 	Assert(source!=work || (!overlayDynamic && !cache.pendingBillboards));
-	if ( width>0 && height>0 && source!=work )
+	if ( !scroll && width > 0 && height > 0 && source != work )
 	{
-		data.Lease( work );
-		data.Lease( source );
-		DrawDepthRestore( work, x + restore.x0, y + restore.y0, source, x + restore.x0, y + restore.y0, width, height );
-		++data.stats.depthCopies;
-		data.stats.footprintRestorePixels+=uint64(width)*height;
-		data.stats.depthCopyPixels+=uint64(width)*height;
-		g_FrameDepthCopyPixels+=uint64(width)*height;
-		if ( width==size && height==size )
+		const ShadowRing_t offset = source == clean ? ring : ShadowRing_t();
+		const ShadowTileRect_t *wrap = offset.Active() ? &chart : nullptr;
+		const int area = width * height;
+		ShadowRestoreBatch_t batch;
+		if ( partial && storage && r_shadowmap_sparse_restore.GetBool() && area >= 65536 )
+			batch.Dirty( mask, size, restore );
+		const bool sparse = batch.count && batch.pixels < area - area / 16;
+		if ( sparse )
+		{
+			CopyDepthRectTo( data, work, x, y, source, x + offset.x, y + offset.y, size, size, wrap, &batch );
+			data.stats.sparseSavedPixels += area - batch.pixels;
+		}
+		else
+			CopyDepthRectTo( data, work, x + restore.x0, y + restore.y0, source,
+				x + restore.x0 + offset.x, y + restore.y0 + offset.y, width, height, wrap );
+		data.stats.footprintRestorePixels += sparse ? batch.pixels : area;
+		if ( !sparse && width == size && height == size )
 		{
 			++data.stats.fullRestores;
 			ShadowFullRestoreReasons_t &r=data.stats.fullRestoreReasons;
@@ -3757,6 +4168,11 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 	ShadowMapDepthFootprint_t footprint;
 	footprint.Reset(cache.pendingMatrix,size);
 	if ( overlayDynamic ) cache.pendingRopeFootprint=AcquireRopeFootprint(cache.ropeFootprintPool,cache.pendingMatrix,size);
+	if ( storage )
+	{
+		mask = {};
+		footprint.mask = &mask;
+	}
 	if ( overlayDynamic || cache.pendingBillboards )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::RenderChart.OverlayDepth", "Shadowmaps" );
@@ -3764,6 +4180,11 @@ bool RenderChart( CShadowViewData &data, ShadowCache_t &cache, ShadowPage clean,
 			overlayDynamic,cache.pendingBillboards,true,overlayLayer,&footprint,cache.pendingRopeFootprint.GetObject(),sunSkyClip) ) return false;
 	}
 	if ( ShadowWorkFailed() ) return false;
+	if ( storage )
+	{
+		storage->ring = ring;
+		storage->mask = mask;
+	}
 	cache.pendingFootprint.x0=footprint.x0; cache.pendingFootprint.y0=footprint.y0;
 	cache.pendingFootprint.x1=footprint.x1; cache.pendingFootprint.y1=footprint.y1;
 	cache.pendingFootprintReasons=footprint.reasons;
@@ -3814,8 +4235,8 @@ void CommitChart( CShadowViewData &data, ShadowCache_t &cache, int chartLight = 
 	}
 }
 
-// S3: static atlas placement and the render budget (4.3). Wanted charts are placed by importance (the least
-// important drops a level until the atlas fits), then the dirty ones render nearest first, two per frame.
+// Static cube shadows publish only once all their faces are present. Keep old charts until either a receiver needs
+// the space or a replacement can actually render; planning a chart must not discard its history.
 uint32 VolumetricLightFlags( const LocalLight_t &local );
 void ReleaseStaticChart( LocalLight_t &local, int face )
 {
@@ -3823,20 +4244,27 @@ void ReleaseStaticChart( LocalLight_t &local, int face )
 	if ( chart.cell>=0 ) FreeStaticCell(chart.level,chart.cell);
 	chart.cell=-1; chart.size=0; chart.valid=false; chart.dirty=true;
 }
-int StaticPlaceCompare( const StaticChartPlace_t *a, const StaticChartPlace_t *b )
+int StaticJobCompare( const StaticChartJob_t *a, const StaticChartJob_t *b )
 {
-	if ( a->importance!=b->importance ) return a->importance>b->importance ? -1 : 1;
-	if ( a->owner!=b->owner ) return a->owner<b->owner ? -1 : 1;
-	return a->face-b->face;
+	if ( a->kind != b->kind ) return a->kind - b->kind;
+	if ( a->kind == STATIC_UPDATE && a->cold != b->cold ) return a->cold ? -1 : 1;
+	if ( ( a->kind == STATIC_UPDATE || a->kind == STATIC_PREFETCH ) && ( a->missing == 0 ) != ( b->missing == 0 ) )
+		return a->missing == 0 ? -1 : 1;
+	if ( a->kind == STATIC_REFINE && a->samples != b->samples ) return a->samples - b->samples;
+	if ( a->importance != b->importance )
+		return ( a->importance > b->importance ) == ( a->kind != STATIC_SHRINK ) ? -1 : 1;
+	if ( a->distanceSquared != b->distanceSquared ) return a->distanceSquared < b->distanceSquared ? -1 : 1;
+	if ( a->lightId != b->lightId ) return a->lightId < b->lightId ? -1 : 1;
+	if ( a->owner != b->owner ) return a->owner < b->owner ? -1 : 1;
+	return a->face - b->face;
 }
-int StaticPendingCompare( const StaticChartPlace_t *a, const StaticChartPlace_t *b )
+
+int StaticVictimCompare( const StaticAtlasVictim_t *a, const StaticAtlasVictim_t *b )
 {
-	// Never delay a missing or invalidated chart for refinement. Finish the most important lights first.
-	if ( a->refine != b->refine ) return a->refine ? 1 : -1;
-	if ( a->refine && a->importance != b->importance ) return a->importance > b->importance ? -1 : 1;
-	if ( a->distanceSquared!=b->distanceSquared ) return a->distanceSquared<b->distanceSquared ? -1 : 1;
-	if ( a->owner!=b->owner ) return a->owner<b->owner ? -1 : 1;
-	return a->face-b->face;
+	if ( a->lastReceiver != b->lastReceiver ) return a->lastReceiver < b->lastReceiver ? -1 : 1;
+	if ( a->lastWanted != b->lastWanted ) return a->lastWanted < b->lastWanted ? -1 : 1;
+	if ( a->lightId != b->lightId ) return a->lightId < b->lightId ? -1 : 1;
+	return a->owner < b->owner ? -1 : a->owner > b->owner ? 1 : 0;
 }
 bool CreateStaticAtlasTarget()
 {
@@ -3918,12 +4346,11 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 	AddReportVolume(data,(int)local.selected.lightId,volume);
 	data.cleanLight=&local.influence;
 	data.cleanLightOrigin=local.world.origin;
-	data.cleanLightCollected=false;
 	data.cullCasters=false;
 	data.drawCandidateFirst=-1; data.drawCandidateCount=0;
 	CollectLocalFaceCasters(data,volume);
-	for ( int c=0;c<data.casters.Count();++c )
-		data.casters[c].rigid=!data.casters[c].immutable && data.casterKeys[c].certified;
+	for ( int c : data.dynamicFaceDrawOrder )
+		data.casters[c].rigid = data.proofs->keys[c].certified;
 	data.Lease( g_StaticAtlas.target );
 	ShadowPage target = g_TemporalCharts ? g_StaticSample : g_StaticAtlas.target;
 	const int x = g_TemporalCharts ? 0 : chart.x, y = g_TemporalCharts ? 0 : chart.y;
@@ -3993,134 +4420,283 @@ void PlaceStaticChart( StaticChart_t &chart, int level, int cell )
 	chart.samples = 0;
 }
 
-void PlanStaticCharts( CShadowViewData &data )
+uint64 StaticFreeTexels()
+{
+	return uint64( g_ShadowRes.page ) * g_ShadowRes.page - g_StaticAtlas.texels;
+}
+
+bool StaticNeedsRoom()
+{
+	return g_StaticMissingTexels > StaticFreeTexels() + g_StaticEvictableTexels;
+}
+
+bool PlanStaticCharts( CShadowViewData &data )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::PlanStaticCharts", "Shadowmaps" );
-	g_StaticWanted=g_StaticPlaced=g_StaticPendingCharts=g_StaticUnplaced=0;
-	g_StaticPlaces.RemoveAll(); g_StaticPending.RemoveAll();
-	const int frame=gpGlobals->framecount;
-	const int ownerCount=g_Locals.Count()+g_Dynamic.Count();
-	for ( int ownerIndex=0;ownerIndex<ownerCount;++ownerIndex )
+	g_StaticJobs.RemoveAll();
+	g_StaticVictims.RemoveAll();
+	g_StaticMissingTexels = g_StaticEvictableTexels = 0;
+	data.stats.staticInvalidations = g_FrameStaticInvalidations;
+	g_FrameStaticInvalidations = 0;
+	const int frame = gpGlobals->framecount;
+	for ( int owner : data.relevant )
 	{
-		const int owner=ownerIndex<g_Locals.Count() ? ownerIndex : (ownerIndex-g_Locals.Count())|kDynamicOwnerBit;
-		LocalLight_t &local=LightByOwner(owner);
-		if ( !local.staticWanted || local.faceCount<=0 ) continue;
-		for ( int f=0;f<local.faceCount;++f )
+		LocalLight_t &local = LightByOwner( owner );
+		local.staticReceiverFrame = frame;
+		local.staticReceiverView = data.packet.viewGeneration;
+	}
+
+	const int ownerCount = g_Locals.Count() + g_Dynamic.Count();
+	const uint64 minTexels = StaticSlotTexels( kStaticLevels - 1 );
+	for ( int i = 0; i < ownerCount; ++i )
+	{
+		const int owner = i < g_Locals.Count() ? i : ( i - g_Locals.Count() ) | kDynamicOwnerBit;
+		LocalLight_t &local = LightByOwner( owner );
+		const bool receiver = local.staticReceiverView == data.packet.viewGeneration;
+		if ( local.staticWanted ) local.staticWantedFrame = frame;
+		const bool expired = !receiver && frame - local.staticWantedFrame > kStaticIdleFrames;
+		int missing = 0;
+		bool cold = false, previouslyRendered = false;
+		uint64 residentTexels = 0;
+		for ( int f = 0; f < local.faceCount; ++f )
 		{
-			StaticChart_t &chart=local.staticChart[f];
-			chart.lastWantedFrame=frame;
-			chart.wantedLevel=local.staticWantedLevel;
-			chart.importance=local.staticImportance;
-			chart.distanceSquared=local.staticDistanceSquared;
-			++g_StaticWanted;
-			if ( chart.cell>=0 )
+			StaticChart_t &chart = local.staticChart[f];
+			if ( chart.cell >= 0 && ( expired || !local.castShadow ) )
 			{
-				if ( chart.level==chart.wantedLevel ) continue;
-				// Keep a warm chart visible until its replacement gets a render slot.
-				if ( chart.valid && ( chart.level == 0 || chart.wantedLevel == 0 ) )
-					continue;
-				// A demoted chart retries its wanted size only once the atlas can hold it; otherwise the atlas could
-				// never fill and the chart would free and re-place every frame (4.3's level drop is sticky).
-				if ( chart.wantedLevel<chart.level && !StaticCanAllocate(chart.wantedLevel) ) continue;
-				FreeStaticCell(chart.level,chart.cell); chart.cell=-1; chart.valid=false; chart.dirty=true;
-			}
-			StaticChartPlace_t place; place.owner=owner; place.face=f; place.level=chart.wantedLevel;
-			place.importance=chart.importance; place.distanceSquared=chart.distanceSquared;
-			g_StaticPlaces.AddToTail(place);
-		}
-	}
-	// A chart no view wanted for a while returns its space to the atlas; the cache keeps the rest warm.
-	for ( int ownerIndex=0;ownerIndex<ownerCount;++ownerIndex )
-	{
-		const int owner=ownerIndex<g_Locals.Count() ? ownerIndex : (ownerIndex-g_Locals.Count())|kDynamicOwnerBit;
-		LocalLight_t &local=LightByOwner(owner);
-		for ( int f=0;f<6 && !local.staticWanted;++f )
-		{
-			const StaticChart_t &chart = local.staticChart[f];
-			// Don't strand four cells per promoted face for the idle period when the view turns.
-			if ( chart.cell >= 0 && ( frame - chart.lastWantedFrame > kStaticIdleFrames || chart.level == 0 ) )
 				ReleaseStaticChart( local, f );
+				++data.stats.staticExpired;
+			}
+			if ( chart.cell < 0 ) ++missing;
+			else residentTexels += StaticSlotTexels( chart.level );
+			cold |= !chart.valid;
+			previouslyRendered |= chart.version != 0;
 		}
-	}
-	g_StaticPlaces.Sort(StaticPlaceCompare);
-	for ( int i=0;i<g_StaticPlaces.Count();++i )
-	{
-		LocalLight_t &local=LightByOwner(g_StaticPlaces[i].owner);
-		StaticChart_t &chart=local.staticChart[g_StaticPlaces[i].face];
-		int level=g_StaticPlaces[i].level, cell=-1;
-		// The atlas is full at this level: this is the least important placement that still lacks a slot, so it drops
-		// a level, and so on down to the smallest cell.
-		while ( level<kStaticLevels && !AllocateStaticSlot(level,cell) ) ++level;
-		if ( cell<0 )
+		if ( !receiver && residentTexels )
 		{
-			// No slot even at the lowest level: the light has no static chart this frame.
-			chart.cell=-1; chart.size=0; chart.valid=false;
+			g_StaticVictims.AddToTail( { owner, local.staticReceiverFrame, local.staticWantedFrame,
+				local.selected.lightId } );
+			g_StaticEvictableTexels += residentTexels;
+		}
+		if ( !local.staticWanted ) continue;
+
+		const float distance = local.selectionAimValid ?
+			MIN( local.staticDistanceSquared, ( local.selectionAim - data.receiver.origin ).LengthSqr() ) :
+			local.staticDistanceSquared;
+		const StaticChartJob_t job = { receiver ? STATIC_UPDATE : STATIC_PREFETCH, owner, -1, missing, 0, 0, cold,
+			local.selected.lightId, local.staticImportance, distance };
+		if ( !receiver )
+		{
+			// Prime a new light in spare space, but never evict for it or prefetch a light reclaimed under pressure.
+			if ( cold && ( !missing || !previouslyRendered ) ) g_StaticJobs.AddToTail( job );
 			continue;
 		}
-		PlaceStaticChart( chart, level, cell );
-	}
-	for ( int ownerIndex=0;ownerIndex<ownerCount;++ownerIndex )
-	{
-		const int owner=ownerIndex<g_Locals.Count() ? ownerIndex : (ownerIndex-g_Locals.Count())|kDynamicOwnerBit;
-		LocalLight_t &local=LightByOwner(owner);
-		if ( !local.staticWanted ) continue;
-		for ( int f=0;f<local.faceCount;++f )
+
+		float nearDepth, farDepth, nominalTan;
+		if ( !LocalShadowRange( local, data.localShadowNear, nearDepth, farDepth, nominalTan ) ) continue;
+		bool update = false;
+		for ( int f = 0; f < local.faceCount; ++f )
+			update |= !StaticChartSamplable( local, f, nearDepth, farDepth );
+		if ( update )
 		{
-			StaticChart_t &chart=local.staticChart[f];
-			if ( chart.cell<0 ) { ++g_StaticUnplaced; continue; }
-			++g_StaticPlaced;
-			// The light's own range can grow with newly supported geometry; the range is part of the chart key.
-			float nearDepth,farDepth,nominalTan;
-			if ( chart.valid && LocalShadowRange(local,data.localShadowNear,nearDepth,farDepth,nominalTan) &&
-				( chart.nearDepth!=nearDepth || chart.farDepth!=farDepth ) ) chart.dirty=true;
-			const bool refine = !chart.dirty && chart.valid && chart.mapGeneration == g_MapGeneration &&
-				chart.staticGeneration == g_StaticGeneration && chart.registrationGeneration == g_StaticLayerGeneration;
-			const bool resize = refine && chart.level != chart.wantedLevel &&
-				( chart.level == 0 || chart.wantedLevel == 0 ) &&
-				( chart.wantedLevel > chart.level || StaticCanAllocate( chart.wantedLevel ) );
-			if ( refine && !resize && ( !g_TemporalCharts || chart.samples == kChartSamples ) ) continue;
-			StaticChartPlace_t job; job.owner=owner; job.face=f; job.level=resize ? chart.wantedLevel : chart.level;
-			job.refine = refine;
-			job.importance=chart.importance; job.distanceSquared=chart.distanceSquared;
-			g_StaticPending.AddToTail(job);
+			g_StaticMissingTexels += missing * minTexels;
+			g_StaticJobs.AddToTail( job );
+			continue;
+		}
+		for ( int f = 0; f < local.faceCount; ++f )
+		{
+			const StaticChart_t &chart = local.staticChart[f];
+			StaticChartJob_t faceJob = job;
+			faceJob.face = f;
+			faceJob.level = chart.level;
+			if ( chart.level < local.staticWantedLevel )
+			{
+				// Keep the larger shadow unless another receiver cannot get a slot. In that case use the size
+				// already requested by the projection/detail policy, and only change it in the draw budget.
+				faceJob.kind = STATIC_SHRINK;
+				g_StaticJobs.AddToTail( faceJob );
+			}
+			if ( chart.level > local.staticWantedLevel && StaticFreeSlotsAt( local.staticWantedLevel ) )
+			{
+				faceJob.kind = STATIC_UPGRADE;
+				g_StaticJobs.AddToTail( faceJob );
+			}
+			if ( g_TemporalCharts && chart.samples < kChartSamples )
+			{
+				faceJob.kind = STATIC_REFINE;
+				faceJob.samples = chart.samples;
+				g_StaticJobs.AddToTail( faceJob );
+			}
 		}
 	}
-	g_StaticPendingCharts=(uint32)g_StaticPending.Count();
-	data.stats.staticWanted=g_StaticWanted; data.stats.staticPlaced=g_StaticPlaced;
-	data.stats.staticPending=g_StaticPendingCharts;
-	data.stats.staticUnplaced=g_StaticUnplaced; data.stats.staticTexels=g_StaticAtlas.texels;
-	if ( data.kind==SHADOWMAP_VIEW_MAIN )
+
+	// Do not wake the caster path every frame just to rediscover that the same atlas is full.
+	const uint64 available = StaticFreeTexels() + g_StaticEvictableTexels;
+	for ( const StaticChartJob_t &job : g_StaticJobs )
 	{
-		data.stats.staticInvalidations=g_FrameStaticInvalidations;
-		g_FrameStaticInvalidations=0;
+		switch ( job.kind )
+		{
+		case STATIC_UPDATE: if ( job.missing * minTexels <= available ) return true; break;
+		case STATIC_SHRINK: if ( StaticNeedsRoom() ) return true; break;
+		case STATIC_REFINE: return true;
+		case STATIC_UPGRADE: if ( !g_StaticMissingTexels ) return true; break;
+		case STATIC_PREFETCH:
+			if ( !g_StaticMissingTexels && job.missing <= StaticFreeSlotsAt( LightByOwner( job.owner ).staticWantedLevel ) )
+				return true;
+			break;
+		}
 	}
+	return false;
 }
-// Nearest first: a light is normally ready before it is on screen. Level load renders the spawn wanted set whole.
+
+bool AdmitStaticLight( CShadowViewData &data, LocalLight_t &local, bool prefetch, int &nextVictim )
+{
+	int missing = 0;
+	for ( int f = 0; f < local.faceCount; ++f ) missing += local.staticChart[f].cell < 0;
+	if ( !missing ) return true;
+
+	const uint64 minTexels = StaticSlotTexels( kStaticLevels - 1 );
+	const uint64 needed = missing * minTexels;
+	if ( prefetch )
+	{
+		if ( missing > StaticFreeSlotsAt( local.staticWantedLevel ) ) return false;
+	}
+	else
+	{
+		if ( needed > StaticFreeTexels() + g_StaticEvictableTexels ) return false;
+		if ( needed > StaticFreeTexels() && nextVictim == 0 ) g_StaticVictims.Sort( StaticVictimCompare );
+		while ( needed > StaticFreeTexels() )
+		{
+			LocalLight_t &victim = LightByOwner( g_StaticVictims[nextVictim++].owner );
+			for ( int f = 0; f < victim.faceCount; ++f )
+			{
+				const StaticChart_t &chart = victim.staticChart[f];
+				if ( chart.cell < 0 ) continue;
+				g_StaticEvictableTexels -= StaticSlotTexels( chart.level );
+				ReleaseStaticChart( victim, f );
+				++data.stats.staticEvicted;
+			}
+		}
+		g_StaticMissingTexels -= needed;
+	}
+	// Reserve the whole cube before starting one face. Each allocation leaves at least one of the existing
+	// minimum cells per remaining face, so a partial cube cannot strand space with no way to publish.
+	for ( int f = 0; f < local.faceCount; ++f )
+	{
+		StaticChart_t &chart = local.staticChart[f];
+		if ( chart.cell >= 0 ) continue;
+		const uint64 available = StaticFreeTexels() - ( --missing ) * minTexels;
+		int level = local.staticWantedLevel, cell = -1;
+		while ( level < kStaticLevels && ( StaticSlotTexels( level ) > available || !AllocateStaticSlot( level, cell ) ) )
+			++level;
+		Assert( cell >= 0 );
+		PlaceStaticChart( chart, level, cell );
+	}
+	return true;
+}
+
 bool RenderStaticCharts( CShadowViewData &data, bool prime )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::RenderStaticCharts", "Shadowmaps" );
-	g_StaticPending.Sort(StaticPendingCompare);
-	const int budget=prime ? kStaticPrimeCharts : kStaticChartsPerFrame;
-	const int renderCount=MIN(g_StaticPending.Count(),budget);
-	for ( int i=0;i<renderCount;++i )
+	g_StaticJobs.Sort( StaticJobCompare );
+	const int budget = prime ? kStaticPrimeCharts : kStaticChartsPerFrame;
+	int rendered = 0, nextVictim = 0;
+	for ( const StaticChartJob_t &job : g_StaticJobs )
 	{
-		const StaticChartPlace_t &job = g_StaticPending[i];
-		StaticChart_t &chart = LightByOwner( job.owner ).staticChart[job.face];
-		if ( chart.level != job.level )
+		LocalLight_t &local = LightByOwner( job.owner );
+		if ( job.kind == STATIC_UPDATE || job.kind == STATIC_PREFETCH )
 		{
-			// An earlier promotion may have taken the last large cell. Keep the current shadow in that case.
-			if ( job.level < chart.level && !StaticCanAllocate( job.level ) ) continue;
-			FreeStaticCell( chart.level, chart.cell );
-			int cell;
-			if ( !AllocateStaticSlot( job.level, cell ) ) return Fail( SHADOWMAP_ERR_RESIDENCY );
-			PlaceStaticChart( chart, job.level, cell );
+			const bool prefetch = job.kind == STATIC_PREFETCH;
+			if ( prefetch && g_StaticMissingTexels ) continue;
+			float nearDepth, farDepth, nominalTan;
+			if ( !LocalShadowRange( local, data.localShadowNear, nearDepth, farDepth, nominalTan ) ||
+				!AdmitStaticLight( data, local, prefetch, nextVictim ) )
+				continue;
+			for ( int f = 0; f < local.faceCount && rendered < budget; ++f )
+			{
+				if ( prefetch ? local.staticChart[f].valid : StaticChartSamplable( local, f, nearDepth, farDepth ) )
+					continue;
+				if ( !RenderStaticChart( data, job.owner, f, rendered++ ) ) return false;
+				if ( prefetch ) ++data.stats.staticPrefetchRenders;
+			}
 		}
-		if ( !RenderStaticChart( data, job.owner, job.face, i ) ) return false;
+		else
+		{
+			StaticChart_t &chart = local.staticChart[job.face];
+			if ( job.kind == STATIC_REFINE )
+			{
+				// A resize earlier in this batch already supplied the first sample of the new chart.
+				if ( chart.level != job.level ) continue;
+			}
+			else
+			{
+				const int level = local.staticWantedLevel;
+				int cell = -1;
+				if ( job.kind == STATIC_SHRINK )
+				{
+					if ( !StaticNeedsRoom() ) continue;
+					FreeStaticCell( chart.level, chart.cell );
+					const bool allocated = AllocateStaticSlot( level, cell );
+					Assert( allocated );
+					( void )allocated;
+				}
+				else
+				{
+					if ( g_StaticMissingTexels || !AllocateStaticSlot( level, cell ) ) continue;
+					FreeStaticCell( chart.level, chart.cell );
+				}
+				PlaceStaticChart( chart, level, cell );
+				++data.stats.staticResized;
+			}
+			if ( !RenderStaticChart( data, job.owner, job.face, rendered++ ) ) return false;
+		}
+		if ( rendered == budget ) break;
 	}
-	data.stats.staticPending=g_StaticPendingCharts-(uint32)renderCount;
-	data.stats.staticTexels=g_StaticAtlas.texels;
-	if ( prime ) g_StaticPrimed=true;
+	if ( prime ) g_StaticPrimed = true;
 	return true;
+}
+
+void RecordStaticAtlasStats( CShadowViewData &data )
+{
+	ShadowStats_t &stats = data.stats;
+	stats.staticTexels = g_StaticAtlas.texels;
+	const int ownerCount = g_Locals.Count() + g_Dynamic.Count();
+	for ( int i = 0; i < ownerCount; ++i )
+	{
+		const LocalLight_t &local = LightByOwner( i < g_Locals.Count() ? i : ( i - g_Locals.Count() ) | kDynamicOwnerBit );
+		const bool receiver = local.staticReceiverView == data.packet.viewGeneration;
+		float nearDepth = 0, farDepth = 0, nominalTan;
+		if ( receiver && local.staticWanted )
+			LocalShadowRange( local, data.localShadowNear, nearDepth, farDepth, nominalTan );
+		bool ready = receiver && local.staticWanted;
+		for ( int f = 0; f < local.faceCount; ++f )
+		{
+			const StaticChart_t &chart = local.staticChart[f];
+			const bool placed = chart.cell >= 0;
+			if ( placed && !receiver ) ++stats.staticSleeping;
+			if ( !local.staticWanted ) continue;
+			++stats.staticWanted;
+			if ( placed ) ++stats.staticPlaced;
+			else ++stats.staticUnplaced;
+			if ( !receiver ) continue;
+			++stats.staticReceiverWanted;
+			const bool current = StaticChartSamplable( local, f, nearDepth, farDepth );
+			ready &= current;
+			if ( !placed ) ++stats.staticReceiverUnplaced;
+			else if ( !chart.valid ) ++stats.staticInitial;
+			else if ( !current )
+			{
+				++stats.staticRefresh;
+				if ( chart.mapGeneration != g_MapGeneration || chart.staticGeneration != g_StaticGeneration )
+					++stats.staticRefreshGeneration;
+				else if ( chart.registrationGeneration != g_StaticLayerGeneration ) ++stats.staticRefreshRegistration;
+				else if ( chart.dirty ) ++stats.staticRefreshMoved;
+				else ++stats.staticRefreshRange;
+			}
+			else if ( g_TemporalCharts && chart.samples < kChartSamples ) ++stats.staticRefine;
+		}
+		if ( ready ) stats.staticReceiverReady += local.faceCount;
+	}
+	stats.staticPending = stats.staticInitial + stats.staticRefresh + stats.staticRefine;
 }
 DX12ShadowSlotV1 MakeStaticShadowSlot( const StaticChart_t &chart )
 {
@@ -4232,7 +4808,6 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		data.cleanLight=&local.influence;
 		data.projectedCasterLight = projected ? &local : nullptr;
 		data.cleanLightOrigin.Init(local.selected.origin[0],local.selected.origin[1],local.selected.origin[2]);
-		data.cleanLightCollected=false;
 	}
 	const DX12LightingSelectedLight &light=local.selected;
 	float nominalTan;
@@ -4273,6 +4848,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		ShadowCasterVolume_t volume;
 		if ( !LocalFaceProjection( local, f, size, useful, local.shadowNear, local.shadowFar,
 			clip, tanHalfFov, lightView, volume ) ) return false;
+		if ( local.faceCount == 6 ) AddReportVolume( data, local.world.owner, volume, f );
 		float matrix[16]; CopyMatrix(clip,matrix);
 		const bool billboards=DetailObjectSystem()->HasShadowCasters(volume,true);
 		const uint32 detailGeneration=billboards ? data.detail.m_nGeneration : 0;
@@ -4296,7 +4872,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			{
 				const ShadowChartCaster_t &old=cache.dynamicCasters[i], &now=data.localFaceCasters[i];
 				reused=!ChartCasterCompare(&old,&now) && old.culled==now.culled && old.contentBytes==now.contentBytes &&
-					!memcmp(cache.content.Base()+old.contentFirst,data.casterContent.Base()+now.contentFirst,now.contentBytes);
+					( !now.contentBytes || !memcmp(cache.content.Base()+old.contentFirst,data.proofs->content.Base()+now.contentFirst,now.contentBytes) );
 			}
 			if ( reused ) ++data.stats.reusedCharts;
 		}
@@ -4360,7 +4936,15 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			cache.staticVersion=staticReady ? chart.version : 0;
 			memcpy(cache.matrix,matrix,sizeof(matrix)); cache.view=lightView;
 			cache.dynamicCasters.CopyArray(data.localFaceCasters.Base(),data.localFaceCasters.Count());
-			cache.content.CopyArray(data.casterContent.Base(),data.casterContent.Count());
+			// Cache only this face's bytes; offsets in the frozen collection are map-wide.
+			cache.content.RemoveAll();
+			for ( auto &key : cache.dynamicCasters )
+			{
+				if ( !key.contentBytes ) continue;
+				const int source = key.contentFirst;
+				key.contentFirst = cache.content.AddMultipleToTail( key.contentBytes );
+				memcpy( cache.content.Base() + key.contentFirst, data.proofs->content.Base() + source, key.contentBytes );
+			}
 		}
 		if ( projected && data.kind == SHADOWMAP_VIEW_MAIN && ProjectedMirrorsWanted() )
 		{
@@ -4392,15 +4976,23 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 	return true;
 }
 
-void ReceiverCorners( const CViewSetup &setup, const VMatrix &clip, const Vector &forward, float nearDepth, float farDepth, Vector corners[8] )
+void ReceiverCorners( const CViewSetup &setup, VMatrix clip, const VMatrix &projection, const Vector &forward,
+	bool relative, ShadowCsmView_t &frustum )
 {
+	// Subtracting two near-plane corners one unit apart at a large world coordinate loses enough bits
+	// to resize a distant cascade every frame. Invert the translation-free camera for ordinary views.
+	if ( relative )
+		for ( int row = 0; row < 4; ++row ) clip[row][3] = projection[row][3];
 	VMatrix inverse; MatrixInverseGeneral(clip,inverse);
 	for ( int i=0;i<4;++i )
 	{
 		Vector a=Unproject(inverse,i&1?1:-1,i&2?1:-1,0), b=Unproject(inverse,i&1?1:-1,i&2?1:-1,1);
-		float da=DotProduct(a-setup.origin,forward), db=DotProduct(b-setup.origin,forward);
-		Vector step=(b-a)/(db-da);
-		corners[i]=a+step*(nearDepth-da); corners[i+4]=a+step*(farDepth-da);
+		const Vector eye = relative ? vec3_origin : setup.origin;
+		const float da = DotProduct( a - eye, forward ), db = DotProduct( b - eye, forward );
+		const Vector step = ( b - a ) / ( db - da );
+		const Vector nearPoint = a + step * ( setup.zNear - da );
+		frustum.nearCorners[i] = nearPoint;
+		frustum.rays[i] = relative ? step : ( a + step * ( setup.zNear + 1 - da ) ) - nearPoint;
 	}
 }
 Vector SnapSunCenter( const Vector &center, float nominalRadius, const Vector &basisX, const Vector &basisY, int useful )
@@ -4535,7 +5127,8 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	data.Lease( g_SunCascades.clean );
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "Viewmodel self shadow" );
-	DrawDepthResample(g_ViewModelSun,size,g_SunCascades.clean,(last-first)*(1.0f/size),first,main.rects[0]);
+	DrawDepthResampleTo( g_ViewModelSun, 0, 0, size, g_SunCascades.clean, ( last - first ) * ( 1.f / size ),
+		first, main.rects[0], 0, 0, g_SunCascades.storage[0].ring );
 	DrawViewModelChart(data,g_ViewModelSun,0,0,size,lightView,volume);
 	if ( ShadowWorkFailed() ) return false;
 	// The main view's radial fade; the viewmodel lies well inside it.
@@ -4559,8 +5152,24 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	data.packet.cascadeAtlasTarget=g_ViewModelSun; constants.cShadowView1[3]|=DX12_SHADOW_VIEW_CSM_VALID;
 	return true;
 }
+// Keep a common outward-rounded depth slab. Recenter when the fit escapes, or after a large turn
+// that would otherwise leave a permanently over-wide range. The contact tile keeps its own near cut.
+void StabilizeCascadeDepth( ShadowCsmFit_t &fit, const SunCascadeFit_t &last )
+{
+	const float step = 64.0f;
+	if ( last.valid && last.depthLo <= fit.depthLo && last.depthHi >= fit.depthHi &&
+		fit.depthLo - last.depthLo <= 2 * step && last.depthHi - fit.depthHi <= 2 * step )
+	{
+		fit.depthLo = last.depthLo;
+		fit.depthHi = last.depthHi;
+		return;
+	}
+	fit.depthLo = floorf( fit.depthLo / step ) * step - 0.5f * step;
+	fit.depthHi = ceilf( fit.depthHi / step ) * step + 0.5f * step;
+}
+
 bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &receiverClip, const Vector &forward,
-	const DX12LightingSelectedLight &sun, bool castShadow )
+	const VMatrix &projection, const DX12LightingSelectedLight &sun, bool castShadow )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::BuildSun", "Shadowmaps" );
 	data.drawCandidateFirst=-1; data.drawCandidateCount=0;
@@ -4584,11 +5193,7 @@ bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &re
 		data.sunSkyRegion=SunSkyRegionForPoint(setup.origin);
 	}
 	Vector staticMins=map.worldMins,staticMaxs=map.worldMaxs;
-	for ( int i=0;i<data.casters.Count();++i )
-	{
-		const ShadowMapSceneCaster_t &caster=data.casters[i];
-		if ( caster.immutable ) AddBounds(staticMins,staticMaxs,caster.mins,caster.maxs);
-	}
+	data.immutable->blocks.Expand( staticMins, staticMaxs );
 	if ( data.hasDetails ) AddBounds(staticMins,staticMaxs,data.detailMins,data.detailMaxs);
 	Vector center=(staticMins+staticMaxs)*0.5f;
 	float radius=1;
@@ -4673,10 +5278,9 @@ bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &re
 	SunCascadeTargets_t &cascade=g_SunCascades;
 	const int atlasSize=g_ShadowRes.atlas;
 	ShadowCsmView_t csmView;
-	{
-		Vector corners[8]; ReceiverCorners(data.receiver,receiverClip,forward,data.receiver.zNear,data.receiver.zNear+1,corners);
-		for ( int k=0;k<4;++k ) { csmView.nearCorners[k]=corners[k]; csmView.rays[k]=corners[k+4]-corners[k]; }
-	}
+	const int scrollMode = r_shadowmap_csm_scroll.GetInt();
+	const bool relative = scrollMode && !data.receiver.m_bCustomViewMatrix;
+	ReceiverCorners( data.receiver, receiverClip, projection, forward, relative, csmView );
 	csmView.zNear=data.receiver.zNear; csmView.zFar=data.receiver.zFar;
 	csmView.travel=travel; csmView.basisX=basisX; csmView.basisY=basisY; csmView.useful=g_ShadowRes.csmUseful;
 	ShadowCsmFit_t fit;
@@ -4689,7 +5293,34 @@ bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &re
 		}
 		return true;
 	}
+	if ( relative )
+	{
+		// Fit the whole slice at the origin, not just its rays. At chapter-scale coordinates the
+		// rounded diagonal otherwise jumps between adjacent hundredths even on a pure translation.
+		// Translate the fitted square on the same two-texel lattice; never round the depth inward.
+		const Vector &eye = data.receiver.origin;
+		const float eyeX = DotProduct( eye, basisX ), eyeY = DotProduct( eye, basisY );
+		for ( int i = 0; i < fit.count; ++i )
+		{
+			ShadowCsmCascade_t &slice = fit.cascades[i];
+			const float grid = 4.f * slice.halfExtent / csmView.useful;
+			slice.center += basisX * ( floorf( eyeX / grid + 0.5f ) * grid ) +
+				basisY * ( floorf( eyeY / grid + 0.5f ) * grid );
+		}
+		const float eyeDepth = DotProduct( eye, travel );
+		fit.depthLo += floorf( eyeDepth );
+		fit.depthHi += ceilf( eyeDepth );
+	}
 	ShadowMapsCSM_WriteConstants(fit,constants);
+	if ( scrollMode )
+	{
+		const float range = fit.depthHi - fit.depthLo + 1.9f;
+		StabilizeCascadeDepth( fit, cascade.fits[0] );
+		// The constant term is expressed in normalized depth; preserve its world-space bias.
+		const float scale = range / ( fit.depthHi - fit.depthLo + 1.9f );
+		for ( int i = 0; i < fit.count; ++i ) constants.cCascadeBlend[i] *= scale;
+	}
+	const uint64 propRevision = ClientLeafSystem()->StaticCasterRevision();
 	if ( !CreateSunTarget(cascade.clean,kCascadeTargetNames[0],atlasSize) || !CreateSunTarget(cascade.work,kCascadeTargetNames[1],atlasSize) )
 		return Fail(SHADOWMAP_ERR_RESIDENCY);
 	cascade.size=atlasSize;
@@ -4739,8 +5370,18 @@ bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &re
 		const bool billboards = grass || DetailObjectSystem()->HasShadowCasters( volume, true );
 		const bool dynamic = AnyReceivedCaster( data );
 		const uint32 detailGeneration = grass ? grass : ( billboards ? data.detail.m_nGeneration : 0 );
-		bool rebuild=!cache.valid || cache.staticGeneration!=g_StaticGeneration || cache.skyRegion!=data.sunSkyRegion ||
-			memcmp(cache.matrix,matrix,sizeof(matrix)) || memcmp(cache.depth,depth,sizeof(depth));
+		const SunCascadeFit_t &previous = cascade.fits[i];
+		const bool sameBase = cache.valid && !cache.pending && previous.valid &&
+			cache.staticGeneration == g_StaticGeneration && cache.skyRegion == data.sunSkyRegion &&
+			previous.propRevision == propRevision && previous.contact == contact &&
+			previous.depthLo == lo && previous.depthHi == fit.depthHi &&
+			( r_shadowmap_csm_ring.GetBool() || !cascade.storage[i].ring.Active() ) &&
+			!memcmp( cache.depth, depth, sizeof( depth ) );
+		const bool rebuild = !sameBase || memcmp( cache.matrix, matrix, sizeof( matrix ) );
+		CascadeScroll_t scroll;
+		const bool translate = scrollMode == 1 && sameBase && rebuild &&
+			propRevision == ClientLeafSystem()->StaticCasterRevision() &&
+			PlanCascadeScroll( cache, matrix, g_ShadowRes.csm, scroll );
 		if ( !rebuild && ReuseCommittedChart(data,cache,cascade.work,0,billboards,detailGeneration) )
 		{
 			if ( cache.committedFrame!=gpGlobals->framecount ) ++data.stats.crossFrameReusedSunCharts;
@@ -4759,12 +5400,16 @@ bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &re
 			};
 			static_assert( ARRAYSIZE( cascadeNames ) == DX12_SHADOW_CSM_CASCADES );
 			PIXEVENT( pRenderContext, contact ? "Sun contact shadow tile" : cascadeNames[i] );
-			if ( !RenderChart(data,cache,cascade.clean,cascade.work,x,y,g_ShadowRes.csm,&cascade.rigid,atlasSize,atlasSize,kCascadeTargetNames[2],-1-i) ) return false;
+			if ( !RenderChart( data, cache, cascade.clean, cascade.work, x, y, g_ShadowRes.csm, &cascade.rigid,
+				atlasSize, atlasSize, kCascadeTargetNames[2], -1 - i, 0, translate ? &scroll : nullptr,
+				&cascade.storage[i] ) ) return false;
 		}
 		if ( cache.pending && cache.pendingReady )
 		{
 			cascade.volumes[i]=cache.pendingVolume;
 			cascade.fits[i].valid=true; cascade.fits[i].depthLo=lo; cascade.fits[i].depthHi=fit.depthHi;
+			cascade.fits[i].propRevision = propRevision;
+			cascade.fits[i].contact = contact;
 			CommitChart(data,cache,-1-i);
 		}
 		if ( cache.pending ) ++data.stats.deferredCharts;
@@ -5061,12 +5706,27 @@ void ProjectionSelfCheck()
 #endif
 
 
+void BuildLocalInfluence( LocalLight_t &local )
+{
+	ShadowMapScene_LocalInfluence( local.world, g_State.worldMins, g_State.worldMaxs, local.influence );
+	// The sidecar bakes the entire contribution beyond this sphere. An authored radius of zero
+	// can yield a map-sized attenuation cone, but the shader's runtime window is exactly zero there.
+	// Bound only the broad phase: keep the projection, resolution selection and caster planes intact.
+	if ( local.cullRadius > 0 && local.cullRadius < local.influence.zFar )
+	{
+		const float reach = local.cullRadius + kReceiverEyeRadius;
+		const Vector extent( reach, reach, reach );
+		VectorMax( local.influence.mins, local.world.origin - extent, local.influence.mins );
+		VectorMin( local.influence.maxs, local.world.origin + extent, local.influence.maxs );
+	}
+}
+
 void WriteDynamicLight( LocalLight_t &local, const DeferredLight_t &src )
 {
 	MapLight::WriteRecords( src, local.world, local.selected );
 	local.cullRadius = src.runtimeRadius > 0 ? src.runtimeRadius : src.radius;
 	local.dynamic=true; local.castShadow=src.shadow; local.volumetric=src.volumetric; local.bakedLightIndex=0xffffffffu; local.overlayWeight=1;
-	ShadowMapScene_LocalInfluence( local.world, g_State.worldMins, g_State.worldMaxs, local.influence );
+	BuildLocalInfluence( local );
 	local.faceCount=local.influence.cube ? 6 : 1;
 }
 bool DynamicGeometryChanged( const LocalLight_t &local, const DeferredLight_t &src )
@@ -5075,6 +5735,7 @@ bool DynamicGeometryChanged( const LocalLight_t &local, const DeferredLight_t &s
 	const emittype_t type=src.spot ? emit_spotlight : emit_point;
 	const float stop=cosf( DEG2RAD( ShadowMap_SpotInnerConeDegrees( src.innerCone, src.outerCone ) ) ), stop2=cosf( DEG2RAD( src.outerCone ) );
 	return !local.dynamic || local.world.type!=type || local.world.origin!=src.origin || local.world.normal!=forward ||
+		local.cullRadius != ( src.runtimeRadius > 0 ? src.runtimeRadius : src.radius ) ||
 		local.world.radius!=src.radius || local.world.stopdot!=stop || local.world.stopdot2!=stop2;
 }
 int DynamicFaceCount( const DeferredLight_t &src )
@@ -5193,8 +5854,9 @@ void SetDynamicLightsInternal( bool updateEditors )
 			break;
 		}
 	}
-	g_StaticPlaces.EnsureCapacity( g_Locals.Count()*6+g_Dynamic.Count()*6 );
-	g_StaticPending.EnsureCapacity( g_Locals.Count()*6+g_Dynamic.Count()*6 );
+	const int owners = g_Locals.Count() + g_Dynamic.Count();
+	g_StaticJobs.EnsureCapacity( owners * 12 );
+	g_StaticVictims.EnsureCapacity( owners );
 }
 struct EditorShadowRank_t { int index; float distance; };
 int EditorShadowRankCompare( const EditorShadowRank_t *a, const EditorShadowRank_t *b )
@@ -5393,6 +6055,7 @@ void ShadowMapsDX12_Shutdown()
 	g_ShadowHistory.Shutdown();
 	g_SkyDepth.Shutdown();
 	g_RestoreSource = g_RestoreOffset = nullptr;
+	g_RestoreWrap = nullptr;
 	g_ResampleSource = g_ResampleTexel = g_ResampleRect = nullptr;
 	g_ResampleBias = nullptr;
 	g_RestoreVarGeneration = 0;
@@ -5510,7 +6173,7 @@ static void BindLightRecords( const CUtlVector<char> &bakedEntities, KeyValues *
 				local.world.radius=ShadowMapScene_EffectiveRadius(local.world,g_State.selectedMode==SHADOWMAP_MODE_HDR);
 			local.selected=selected; local.selected.attenuationRadius=local.world.radius; local.bakedLightIndex=i;
 			g_BakedLightToLocal[i]=g_Locals.Count()-1;
-			ShadowMapScene_LocalInfluence(local.world,g_State.worldMins,g_State.worldMaxs,local.influence);
+			BuildLocalInfluence( local );
 			BuildStaticSelectionAim(local);
 			local.faceCount=local.influence.cube?6:1;
 			g_CameraPvs.BuildLightClusters(local.world.origin,local.world.cluster,local.influence.mins,local.influence.maxs,
@@ -5520,7 +6183,8 @@ static void BindLightRecords( const CUtlVector<char> &bakedEntities, KeyValues *
 	ParseMapLightEntities( bakedEntities, overrides );
 	LightEditor::SetBakedOverrides( overrides, bakedEntities.Base() );
 	g_LightRanks.EnsureCapacity(g_Locals.Count()); g_FreeSlotSeconds.EnsureCapacity(g_Locals.Count());
-	g_StaticPlaces.EnsureCapacity(g_Locals.Count()*6); g_StaticPending.EnsureCapacity(g_Locals.Count()*6);
+	g_StaticJobs.EnsureCapacity( g_Locals.Count() * 12 );
+	g_StaticVictims.EnsureCapacity( g_Locals.Count() );
 }
 
 bool LightEditor::ReloadLighting( CreateInterfaceFn serverFactory, uint32 draftCRC, char *error, int bytes )
@@ -5746,6 +6410,8 @@ void ShadowMapsDX12_BeginClientLevelShutdown()
 		CShadowViewData *data=g_ViewPool[i];
 		data->active=false;
 		data->casters.RemoveAll(); data->casterRanges.RemoveAll(); data->casterIndices.RemoveAll(); data->suppressedBeams.RemoveAll();
+		data->ownedImmutable.geometry.RemoveAll();
+		data->immutable = &data->ownedImmutable;
 		data->drawCandidateFirst=-1; data->drawCandidateCount=0;
 	}
 	// Release fixture-owned renderables while their leaf/entity owners exist.
@@ -5775,7 +6441,11 @@ void ShadowMapsDX12_LevelShutdown()
 	for ( CShadowViewData *data : g_ViewPool ) data->ReleaseLeases();
 	g_ShadowModelImmutability.Purge(); // model_t pointers do not survive the map.
 	g_CasterSnapshot.frame=-1;
-	g_CasterSnapshot.casters.RemoveAll(); g_CasterSnapshot.keys.RemoveAll(); g_CasterSnapshot.content.RemoveAll();
+	g_CasterSnapshot.casters.RemoveAll(); g_CasterSnapshot.proofs.keys.RemoveAll(); g_CasterSnapshot.proofs.content.RemoveAll();
+	g_CasterSnapshot.partialGeometry.RemoveAll();
+	g_StaticCasterStream.map = 0;
+	g_StaticCasterStream.props.geometry.RemoveAll();
+	g_StaticCasterStream.exceptions.RemoveAll();
 	g_StaticLayerCasters.RemoveAll();
 	if ( !g_ResourceResetInProgress ) DestroySpawnedRenderables();
 	if ( !g_ResourceResetInProgress ) g_StaticPropReceivers.Purge();
@@ -6199,6 +6869,21 @@ void PublishSuppressedBeams( CShadowViewData &data )
 	}
 }
 
+void ShadowMapsDX12_VolumeWords( float output[4] )
+{
+	// No packet: leave all records eligible for the shader's per-record test.
+	uint32 mask = ~0u, words = 65536;
+	if ( g_ViewStack.Count() && g_ViewStack.Tail()->kind == SHADOWMAP_VIEW_MAIN )
+	{
+		const CShadowViewData &data = *g_ViewStack.Tail();
+		mask = data.volumeFirstWord;
+		words = data.volumeWordCount;
+	}
+	output[1] = float( mask & 0xffff );
+	output[2] = float( mask >> 16 );
+	output[3] = float( words );
+}
+
 bool ShadowMapsDX12_BeginVolumetrics()
 {
 	g_VolumeScope=true;
@@ -6403,12 +7088,11 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	for ( int i = 0; i < g_Dynamic.Count(); ++i )
 		if ( g_Dynamic[i].projectedRow >= 0 && g_Dynamic[i].workSelected && data->projectedShadows )
 			projectedWork = true;
-	// S3: place the static charts and collect the dirty ones before deciding whether casters are needed at all: once
-	// the wanted set is warm, r_shadowmap_enable 0 enumerates no casters.
-	PlanStaticCharts(*data);
+	// Only the main receiver can mutate atlas residency or schedule static draws.
+	const bool plansStatic = kind == SHADOWMAP_VIEW_MAIN && ( data->shadowsEnabled || data->staticSunOnly );
+	const bool staticDirty = plansStatic && PlanStaticCharts( *data );
 	ShadowCasterVolume_t query; query.m_nPlaneCount=0;
 	query.m_vecMins.Init(FLT_MAX,FLT_MAX,FLT_MAX); query.m_vecMaxs.Init(-FLT_MAX,-FLT_MAX,-FLT_MAX);
-	const bool staticDirty=(data->shadowsEnabled || data->staticSunOnly) && g_StaticPendingCharts>0;
 	bool needsCasters=sunShadows;
 	// Overlay selection looks for moving casters in every candidate light (LocalShadowsMovingCaster reads this query's
 	// snapshot next frame), so cover the candidates as well as the resident lights.
@@ -6464,14 +7148,16 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::EnumerateCasters", "Shadowmaps" );
 		CollectReceiverCasters(*data,query);
+		if ( sunShadows ) AddReportVolume( *data, -7, query );
 	}
-	data->stats.casters=data->casters.Count();
+	data->stats.casters = data->casters.Count() + data->immutable->geometry.Count();
 	data->stats.relevantLights=data->relevant.Count()+(data->editorPreview ? g_EditorDirectionals.Count() : (hasSun?1:0));
 	Vector supportedMins=map.worldMins,supportedMaxs=map.worldMaxs;
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::SupportedCasterBounds", "Shadowmaps" );
 		AddBounds(supportedMins,supportedMaxs,receiverVolume.m_vecMins,receiverVolume.m_vecMaxs);
 		for ( int c=0;c<data->casters.Count();++c ) AddBounds(supportedMins,supportedMaxs,data->casters[c].mins,data->casters[c].maxs);
+		data->immutable->blocks.Expand( supportedMins, supportedMaxs );
 		data->hasDetails=DetailObjectSystem()->GetShadowCasterBounds(data->detailMins,data->detailMaxs);
 		if ( data->hasDetails ) AddBounds(supportedMins,supportedMaxs,data->detailMins,data->detailMaxs);
 	}
@@ -6505,7 +7191,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	}
 	if ( ( data->shadowsEnabled || data->staticSunOnly || staticDirty || projectedWork ) &&
 		!DistributeCasters( *data ) ) return AbortView( *data );
-	if ( staticDirty && kind==SHADOWMAP_VIEW_MAIN && !RenderStaticCharts(*data,!g_StaticPrimed) ) return AbortView(*data);
+	if ( staticDirty && !RenderStaticCharts( *data, !g_StaticPrimed ) ) return AbortView( *data );
+	if ( plansStatic ) RecordStaticAtlasStats( *data );
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::BuildLocals", "Shadowmaps" );
 		for ( int i=0;i<data->relevant.Count();++i ) if ( !BuildLocal(*data,data->relevant[i],i) ) return AbortView(*data);
@@ -6516,10 +7203,10 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		sun.lightId=editorSun->id;
 		CopyVector3(editorSun->travel,sun.direction);
 		CopyVector3(editorSun->radiance,sun.radiance);
-		if ( !BuildSun(*data,setup,clip,forward,sun,sunShadows) ) return AbortView(*data);
+		if ( !BuildSun( *data, setup, clip, forward, projection, sun, sunShadows ) ) return AbortView( *data );
 	}
 	else if ( hasSun && ( data->shadowsEnabled || data->staticSunOnly ) &&
-		!BuildSun(*data,setup,clip,forward,g_Selected[g_Sun],true) ) return AbortView(*data);
+		!BuildSun( *data, setup, clip, forward, projection, g_Selected[g_Sun], true ) ) return AbortView( *data );
 	BuildViewShadowSlots(*data);
 	// S3 -> C4: the view's runtime lights become ABI 7 records, depth bins and tile words; the builder owns the depth
 	// sort, the record rows and the culling constants (cShadowView1.xyz, cSunIdentity.zw).
@@ -6571,6 +7258,16 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		LightCullDX12::Build(cullView,sourcesCount,&slots);
 		LightCullDX12::ApplyToPacket(data->packet);
 	}
+	data->volumeFirstWord = data->volumeWordCount = 0;
+	if ( g_VolumeScope && data->kind == SHADOWMAP_VIEW_MAIN )
+	{
+		for ( uint32 i = 0; i < data->packet.recordCount; ++i )
+		{
+			if ( !( data->packet.records[i].slots & DX12_LIGHT_SLOT_VOLUMETRIC ) ) continue;
+			if ( i < 32 ) data->volumeFirstWord |= 1u << i;
+			data->volumeWordCount = ( i >> 5 ) + 1;
+		}
+	}
 	data->packet.viewportX=setup.x; data->packet.viewportY=setup.y; data->packet.viewportWidth=setup.width; data->packet.viewportHeight=setup.height;
 	data->packet.staticAtlasTarget=nullptr; data->packet.workPageTarget=nullptr;
 	// The packet's two shadow textures: the static atlas when any record points into it, the work page for overlays.
@@ -6593,11 +7290,11 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	if ( constants.cShadowView0[3]==DX12_SHADOW_DEBUG_CASTER_BOUNDS )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::DebugCasterBounds", "Shadowmaps" );
-		for ( int i=0;i<data->casters.Count();++i )
-		{
-			const ShadowMapSceneCaster_t &caster=data->casters[i];
-			debugoverlay->AddBoxOverlay(vec3_origin,caster.mins,caster.maxs,vec3_angle,caster.immutable?0:255,caster.immutable?255:64,64,32,0);
-		}
+		const CUtlVector<ShadowMapSceneCaster_t> *streams[] = { &data->casters, &data->immutable->geometry };
+		for ( const auto *stream : streams )
+			for ( const auto &caster : *stream )
+				debugoverlay->AddBoxOverlay( vec3_origin, caster.mins, caster.maxs, vec3_angle,
+					caster.immutable ? 0 : 255, caster.immutable ? 255 : 64, 64, 32, 0 );
 	}
 	if ( g_ViewFailed ) return AbortView(*data);
 	// Nonzero-view status remains Pending until EndView replay completes.
@@ -6705,7 +7402,8 @@ void ShadowMapsDX12_OnCasterMoved( IClientRenderable *renderable, const Vector &
 		for ( int l=0;l<g_Locals.Count();++l ) for ( int f=0;f<g_Locals[l].faceCount;++f )
 		{
 			StaticChart_t &chart=g_Locals[l].staticChart[f];
-			if ( chart.valid && ( BoxInVolume(chart.volume,oldMins,oldMaxs) || BoxInVolume(chart.volume,newMins,newMaxs) ) )
+			if ( chart.valid && !chart.dirty &&
+				( BoxInVolume( chart.volume, oldMins, oldMaxs ) || BoxInVolume( chart.volume, newMins, newMaxs ) ) )
 			{
 				chart.dirty=true; ++g_FrameStaticInvalidations; ++g_StaticInvalidationsTotal;
 			}
@@ -6713,7 +7411,8 @@ void ShadowMapsDX12_OnCasterMoved( IClientRenderable *renderable, const Vector &
 		for ( int l=0;l<g_Dynamic.Count();++l ) for ( int f=0;f<g_Dynamic[l].faceCount;++f )
 		{
 			StaticChart_t &chart=g_Dynamic[l].staticChart[f];
-			if ( chart.valid && ( BoxInVolume(chart.volume,oldMins,oldMaxs) || BoxInVolume(chart.volume,newMins,newMaxs) ) )
+			if ( chart.valid && !chart.dirty &&
+				( BoxInVolume( chart.volume, oldMins, oldMaxs ) || BoxInVolume( chart.volume, newMins, newMaxs ) ) )
 			{
 				chart.dirty=true; ++g_FrameStaticInvalidations; ++g_StaticInvalidationsTotal;
 			}
@@ -6919,7 +7618,10 @@ void PrintStats( const ShadowStats_t &s )
 	Msg("Shadowmaps depthWork: frame=%u renders=%u pageCopies=%u; lastView depthRenders=%u deferredCharts=%u initializingCharts=%u reusedCharts=%u pageCopies=%u crossFrameReusedCharts=%u crossFrameReusedSunCharts=%u uncertifiedCasters=%u rigidLayerRebuilds=%u overlayCasterDraws=%u\n",
 		g_DepthFrame,g_FrameDepthRenders,FramePageCopies(),s.depthRenders,s.deferredCharts,s.initializingCharts,s.reusedCharts,s.pageCopies,
 		s.crossFrameReusedCharts,s.crossFrameReusedSunCharts,s.uncertifiedCasters,s.rigidLayerRebuilds,s.overlayCasterDraws);
+	Msg( "Shadowmaps cascades: full=%u scroll=%u strips=%u stripCasters=%u reusedPixels=%llu side=%d\n",
+		s.cascadeFull, s.cascadeScroll, s.cascadeStrips, s.cascadeStripCasters, s.cascadeReusePixels, g_ShadowRes.csm );
 	Msg("Shadowmaps footprint: footprintRestorePixels=%llu fullRestores=%u (work restores only)\n",s.footprintRestorePixels,s.fullRestores);
+	Msg( "Shadowmaps saved pixels: ring=%llu sparse=%llu\n", s.ringSavedPixels, s.sparseSavedPixels );
 	Msg("Shadowmaps copyTraffic: depthCopyPixels=%llu depthCopyBytes=%llu frameDepthCopyPixels=%llu frameDepthCopyBytes=%llu (D32 read+write, all restores)\n",s.depthCopyPixels,s.depthCopyPixels*8,g_FrameDepthCopyPixels,g_FrameDepthCopyPixels*8);
 	const ShadowFullRestoreReasons_t &r=s.fullRestoreReasons;
 	Msg("Shadowmaps fullRestoreReasons: unknownPrev=%u rebuild=%u matrix=%u depth=%u slot=%u target=%u source=%u cow=%u rope=%u customDraw=%u nonfinite=%u wNonPositive=%u invalidBounds=%u unknownGeometry=%u queuedRope=%u boundsCoverChart=%u\n",
@@ -6937,11 +7639,22 @@ void PrintStats( const ShadowStats_t &s )
 	Msg("Shadowmaps workPage: side=%d slot=%d capacity=%d free=%d generation=%u\n",
 		g_WorkPage.target ? g_WorkPage.side : 0, g_WorkPage.slotSize, g_WorkPage.capacity,
 		g_WorkSlotsFree.Count(),g_WorkPage.generation);
-	Msg("Shadowmaps staticAtlas: size=%dx%d format=%s bytes=%llu wanted=%u placed=%u pending=%u unplaced=%u texels=%llu chartsPerFrame=%d renders=%u invalidations=%u rendersTotal=%llu invalidationsTotal=%llu\n",
+	const ShadowStats_t &atlas = g_LastMain ? g_LastMain->stats : s;
+	Msg( "Shadowmaps staticAtlas: size=%dx%d format=%s bytes=%llu wanted=%u placed=%u pending=%u unplaced=%u "
+		"texels=%llu chartsPerFrame=%d renders=%u invalidations=%u rendersTotal=%llu invalidationsTotal=%llu\n",
 		g_ShadowRes.page, g_ShadowRes.page, g_TemporalCharts ? "RGBA16" : "D32",
 		uint64( g_ShadowRes.page ) * g_ShadowRes.page * ( g_TemporalCharts ? 8 : 4 ),
-		s.staticWanted,s.staticPlaced,s.staticPending,s.staticUnplaced,(unsigned long long)s.staticTexels,kStaticChartsPerFrame,
-		s.staticChartRenders,s.staticInvalidations,(unsigned long long)g_StaticRendersTotal,(unsigned long long)g_StaticInvalidationsTotal);
+		atlas.staticWanted, atlas.staticPlaced, atlas.staticPending, atlas.staticUnplaced, atlas.staticTexels,
+		kStaticChartsPerFrame, atlas.staticChartRenders, atlas.staticInvalidations, g_StaticRendersTotal,
+		g_StaticInvalidationsTotal );
+	Msg( "Shadowmaps staticResidency: receiverWanted=%u receiverReady=%u receiverUnplaced=%u sleeping=%u "
+		"initial=%u refresh=%u refine=%u evicted=%u expired=%u resized=%u prefetchRenders=%u\n",
+		atlas.staticReceiverWanted, atlas.staticReceiverReady, atlas.staticReceiverUnplaced, atlas.staticSleeping,
+		atlas.staticInitial, atlas.staticRefresh, atlas.staticRefine, atlas.staticEvicted, atlas.staticExpired,
+		atlas.staticResized, atlas.staticPrefetchRenders );
+	Msg( "Shadowmaps staticRefresh: localDirty=%u registration=%u generation=%u range=%u\n",
+		atlas.staticRefreshMoved, atlas.staticRefreshRegistration, atlas.staticRefreshGeneration,
+		atlas.staticRefreshRange );
 	for ( int i=0;i<g_FrameRigidEvents.Count();++i )
 	{
 		const ShadowRigidEvent_t &e=g_FrameRigidEvents[i];
@@ -6976,14 +7689,14 @@ void ShadowStatsCommand()
 class CReportCasterSink : public IShadowCasterSink
 {
 public:
-	virtual void Add( IClientRenderable *renderable, bool isStaticProp )
+	void Add( IClientRenderable *renderable, bool isStaticProp, const Vector &, const Vector & ) override
 	{
 		entries.AddToTail(renderable);
 		staticProps += isStaticProp;
 	}
 	void Reset() { entries.RemoveAll(); staticProps = 0; }
 	CUtlVector<IClientRenderable *> entries;
-	int staticProps;
+	int staticProps = 0;
 };
 int PointerCompare( IClientRenderable * const *a, IClientRenderable * const *b )
 {
@@ -7043,7 +7756,11 @@ void ShadowReportCommand( const CCommand &args )
 		s.crossFrameReusedCharts,s.crossFrameReusedSunCharts,s.uncertifiedCasters,s.rigidLayerRebuilds,s.overlayCasterDraws,
 		s.rigidLayerBypasses,s.invalidRigidLayers,s.overlayLights,s.transitioningOverlays,s.promotions,s.demotions,
 		s.footprintRestorePixels,s.fullRestores);
+	out.Printf( ",\"cascadeFull\":%u,\"cascadeScroll\":%u,\"cascadeStrips\":%u,\"cascadeStripCasters\":%u,"
+		"\"cascadeReusePixels\":%llu", s.cascadeFull, s.cascadeScroll, s.cascadeStrips, s.cascadeStripCasters,
+		s.cascadeReusePixels );
 	out.Printf(",\"depthCopyPixels\":%llu,\"depthCopyBytes\":%llu",s.depthCopyPixels,s.depthCopyPixels*8);
+	out.Printf( ",\"ringSavedPixels\":%llu,\"sparseSavedPixels\":%llu", s.ringSavedPixels, s.sparseSavedPixels );
 	const ShadowFullRestoreReasons_t &r=s.fullRestoreReasons;
 	out.Printf(",\"fullRestoreReasons\":{\"unknownPrev\":%u,\"rebuild\":%u,\"matrix\":%u,\"depth\":%u,\"slot\":%u,\"target\":%u,\"source\":%u,\"cow\":%u,\"rope\":%u,\"customDraw\":%u,\"nonfinite\":%u,\"wNonPositive\":%u,\"invalidBounds\":%u,\"unknownGeometry\":%u,\"queuedRope\":%u,\"boundsCoverChart\":%u}},",
 		r.unknownPrev,r.rebuild,r.matrix,r.depth,r.slot,r.target,r.source,r.cow,r.rope,r.customDraw,r.nonfinite,r.wNonPositive,r.invalidBounds,r.unknownGeometry,r.queuedRope,r.boundsCoverChart);
@@ -7054,6 +7771,20 @@ void ShadowReportCommand( const CCommand &args )
 	{
 		reported.Reset(); exhaustive.Reset();
 		ClientLeafSystem()->EnumerateShadowCasters(data->volumes[v].volume,reported);
+		// A normal report walks all BSP links. Check the actual warm sun index against
+		// its non-static prefix before sorting destroys the first-visit draw order.
+		const auto &volume = data->volumes[v].volume;
+		int dynamicChecked = 0, orderMisses = 0;
+		if ( data->volumes[v].light == -7 )
+		{
+			CReportCasterSink warm;
+			const CUtlVector<ClientRenderHandle_t> noProps;
+			ClientLeafSystem()->EnumerateDynamicShadowCasters( volume, warm, noProps );
+			dynamicChecked = reported.entries.Count() - reported.staticProps;
+			orderMisses = abs( dynamicChecked - warm.entries.Count() );
+			for ( int i = 0; i < MIN( dynamicChecked, warm.entries.Count() ); ++i )
+				orderMisses += warm.entries[i] != reported.entries[i];
+		}
 		ClientLeafSystem()->EnumerateShadowCastersExhaustive(data->volumes[v].volume,exhaustive);
 		reported.entries.Sort(PointerCompare); exhaustive.entries.Sort(PointerCompare);
 		int a=0,b=0,mismatch=0;
@@ -7065,10 +7796,34 @@ void ShadowReportCommand( const CCommand &args )
 			else if ( (uintp)reported.entries[a]<(uintp)exhaustive.entries[b] ) { ++a; ++mismatch; }
 			else { ++b; ++mismatch; }
 		}
-		out.Printf("%s{\"light\":%d,\"testedCount\":%d,\"reportedCount\":%d,\"exhaustiveCount\":%d,"
-			"\"reportedStaticProps\":%d,\"exhaustiveStaticProps\":%d,\"mismatchCount\":%d,\"exceeds4096\":%s}",
-			v?",":"",data->volumes[v].light,exhaustive.entries.Count(),reported.entries.Count(),exhaustive.entries.Count(),
-			reported.staticProps,exhaustive.staticProps,mismatch,exhaustive.entries.Count()>4096?"true":"false");
+		// Exercise the actual spatial spans, not just the leaf registrations feeding them. Compare to a
+		// full scan of the same frozen bounds so movement since this receiver was submitted is immaterial.
+		int candidates = 0, blockMisses = 0;
+		auto check = [&]( const CShadowCasterBlocks &blocks, int count, auto casterAt )
+		{
+			auto intersects = [&]( int i )
+			{
+				const auto &caster = casterAt( i );
+				return BoxInVolume( volume, caster.mins, caster.maxs );
+			};
+			for ( int i = 0; i < count; ++i ) blockMisses += int( intersects( i ) );
+			blocks.Query( volume, count, [&]( int i )
+			{
+				++candidates;
+				blockMisses -= int( intersects( i ) );
+			} );
+		};
+		check( data->dynamicBlocks, data->dynamicIndices.Count(),
+			[&]( int i ) -> const auto & { return data->casters[data->dynamicIndices[i]]; } );
+		check( data->immutable->blocks, data->immutable->geometry.Count(),
+			[&]( int i ) -> const auto & { return data->immutable->geometry[i]; } );
+		out.Printf("%s{\"light\":%d,\"cubeFace\":%d,\"testedCount\":%d,\"reportedCount\":%d,\"exhaustiveCount\":%d,"
+			"\"reportedStaticProps\":%d,\"exhaustiveStaticProps\":%d,\"blockCandidates\":%d,\"blockMisses\":%d,"
+			"\"dynamicChecked\":%d,\"dynamicOrderMisses\":%d,\"mismatchCount\":%d,\"exceeds4096\":%s}",
+			v ? "," : "", data->volumes[v].light, data->volumes[v].cubeFace,
+			exhaustive.entries.Count(), reported.entries.Count(), exhaustive.entries.Count(),
+			reported.staticProps, exhaustive.staticProps, candidates, blockMisses, dynamicChecked, orderMisses, mismatch + blockMisses + orderMisses,
+			exhaustive.entries.Count() > 4096 ? "true" : "false" );
 	}
 	const IDetailObjectSystem::ShadowReport_t &detail=data->detailReport;
 	out.Printf("],\"detailCases\":[{\"name\":\"fast\",\"fast\":true,\"matched\":%s,\"count\":%d},{\"name\":\"ordinary\",\"fast\":false,\"matched\":%s,\"count\":%d}],\"mapState\":{",detail.m_bShadowLitSprites?"true":"false",detail.m_nFastSprites,detail.m_bShadowLitSprites?"true":"false",detail.m_nOrdinarySprites);

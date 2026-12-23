@@ -1,6 +1,65 @@
 // Native SM5.1 dual Kawase blur, upsample half (Froyok's lens flare blur).
+// STATIC: "ROUND_TRIP" "0..1"
 #include "postfx_common.hlsli"
 
+#if ROUND_TRIP
+// A 16x16 output group needs 8x8 downsampled pixels plus a one-pixel halo on every edge.
+static const uint kPitch = 10;
+groupshared float3 gKawaseTile[kPitch * kPitch];
+
+float3 DownTap( float2 uv )
+{
+	return gSrc.SampleLevel( gLinearClamp, uv, 0 ).rgb;
+}
+
+float3 UpTap( float3 a, float3 b, float3 c, float3 d, float2 w )
+{
+	float3 top = a * ( 1.0 - w.x ) + b * w.x;
+	float3 bottom = c * ( 1.0 - w.x ) + d * w.x;
+	return top * ( 1.0 - w.y ) + bottom * w.y;
+}
+
+[numthreads( 16, 16, 1 )]
+void main( uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID,
+	uint index : SV_GroupIndex )
+{
+	if ( index < kPitch * kPitch )
+	{
+		int2 downSize = int2( dstWidth, dstHeight ) / 2;
+		int2 p = int2( group.xy ) * 8 + int2( index % kPitch, index / kPitch ) - 1;
+		float2 uv = ( clamp( p, 0, downSize - 1 ) + 0.5 ) / downSize;
+		float2 step = 0.5 / downSize;
+		float3 c = DownTap( uv ) * 4.0;
+		c += DownTap( uv + float2( -step.x, step.y ) );
+		c += DownTap( uv + step );
+		c += DownTap( uv + float2( step.x, -step.y ) );
+		c += DownTap( uv - step );
+		// The original downsample writes R16G16B16A16_FLOAT before the upsample filters it.
+		gKawaseTile[index] = f16tof32( f32tof16( c / 8.0 ) );
+	}
+	GroupMemoryBarrierWithGroupSync();
+	if ( id.x >= dstWidth || id.y >= dstHeight )
+		return;
+
+	// All eight taps lie inside the same bilinear cell at a 2:1 ratio. Share its
+	// four FP16 texels and keep the original sample order and quarter-texel phases.
+	uint2 q = lane.xy * 2 + 3;
+	uint2 p = q / 4;
+	float2 w = ( q % 4 ) * 0.25;
+	uint i = p.y * kPitch + p.x;
+	float3 a = gKawaseTile[i], b = gKawaseTile[i + 1];
+	float3 d = gKawaseTile[i + kPitch], e = gKawaseTile[i + kPitch + 1];
+	float3 c = UpTap( a, b, d, e, w + float2( -0.25, 0.25 ) );
+	c += UpTap( a, b, d, e, w + 0.25 );
+	c += UpTap( a, b, d, e, w + float2( 0.25, -0.25 ) );
+	c += UpTap( a, b, d, e, w - 0.25 );
+	c += UpTap( a, b, d, e, w + float2( -0.25, 0 ) ) * 2.0;
+	c += UpTap( a, b, d, e, w + float2( 0.25, 0 ) ) * 2.0;
+	c += UpTap( a, b, d, e, w + float2( 0, 0.25 ) ) * 2.0;
+	c += UpTap( a, b, d, e, w + float2( 0, -0.25 ) ) * 2.0;
+	gDst[id.xy] = float4( c / 12.0, 1 );
+}
+#else
 [numthreads( 8, 8, 1 )]
 void main( uint3 id : SV_DispatchThreadID )
 {
@@ -18,3 +77,4 @@ void main( uint3 id : SV_DispatchThreadID )
 	c += gSrc.SampleLevel( gLinearClamp, uv + float2( 0, -halfPixel.y ), 0 ).rgb * 2.0;
 	gDst[id.xy] = float4( c / 12.0, 1 );
 }
+#endif

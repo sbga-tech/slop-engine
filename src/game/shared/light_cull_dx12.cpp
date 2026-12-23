@@ -160,29 +160,57 @@ bool ProjectWindow( const DX12LightCullView &view, const Vector corners[8], Ligh
 	return entry.x0 < entry.x1 && entry.y0 < entry.y1;
 }
 
-// The projected cone box is especially loose for wide spots and for spheres containing the eye.
-// Tighten its tile runs against the intersection of the cone and range sphere the shader actually tests.
-// Only change the mask: record indices, accumulation order and the uncull reference stay identical.
-void TightenSpotWindow( const DX12LightCullView &view, const DX12LightRecordV1 &light, LightCullEntry &entry )
+struct LightConeWindow
+{
+	Vector axis;
+	float cosine, sine;
+};
+
+bool GetConeWindow( const DX12LightRecordV1 &light, LightConeWindow &cone )
 {
 	if ( light.outerConeCos <= 0.0f )
-		return;
-
-	Vector axis( light.axis[0], light.axis[1], light.axis[2] );
-	const float length = sqrtf( axis.LengthSqr() );
+		return false;
+	cone.axis.Init( light.axis[0], light.axis[1], light.axis[2] );
+	const float length = sqrtf( cone.axis.LengthSqr() );
 	if ( length <= 0.0f )
-		return;
-	axis *= 1.0f / length;
-	const Vector origin( light.origin[0], light.origin[1], light.origin[2] );
+		return false;
+	cone.axis *= 1.0f / length;
 	// Round outwards for the GPU's normalized receiver direction and the CPU's normalized plane.
-	const float cosine = clamp( light.outerConeCos / length - 0.0001f, 0.0f, 1.0f );
-	const float sine = sqrtf( 1.0f - cosine * cosine );
+	cone.cosine = clamp( light.outerConeCos / length - 0.0001f, 0.0f, 1.0f );
+	cone.sine = sqrtf( 1.0f - cone.cosine * cone.cosine );
+	return true;
+}
+
+float ConeReach( const LightConeWindow &cone, const Vector &normal )
+{
+	// The maximum is at the sphere pole, the cone rim, or the apex.
+	const float d = DotProduct( normal, cone.axis );
+	if ( d >= cone.cosine )
+		return 1.0f;
+	const float rim = cone.cosine * d + cone.sine * CrossProduct( normal, cone.axis ).Length();
+	return MAX( 0.0f, rim );
+}
+
+// Test the range sphere (intersected with the cone for spots) against viewport split planes, not its enclosing box.
+// Only change the mask: record indices, accumulation order and the uncull reference stay identical.
+void TightenTileWindow( const DX12LightCullView &view, const DX12LightRecordV1 &light, LightCullEntry &entry )
+{
+	LightConeWindow cone;
+	const bool conical = GetConeWindow( light, cone );
+	// Keep the existing tile coverage for volumetric and projected lights. Their ray/cookie tests
+	// are not interchangeable with the surface receiver's tests.
+	if ( !conical && ( light.cullRadius == 0.0f ||
+		( light.slots & ( DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_PROJECTED ) ) != 0 ) )
+		return;
+	const Vector origin( light.origin[0], light.origin[1], light.origin[2] );
 	const VMatrix &clip = view.worldToClip;
 	const Vector w( clip[3][0], clip[3][1], clip[3][2] );
 	for ( int dim = 0; dim < 2; ++dim )
 	{
 		int &first = dim ? entry.y0 : entry.x0;
 		int &last = dim ? entry.y1 : entry.x1;
+		if ( !conical && last - first <= 1 )
+			continue;
 		const float scale = ( dim ? -2.0f : 2.0f ) / ( dim ? view.height : view.width );
 		const Vector row( clip[dim][0], clip[dim][1], clip[dim][2] );
 		for ( int side = -1; side <= 1; side += 2 )
@@ -202,10 +230,7 @@ void TightenSpotWindow( const DX12LightCullView &view, const DX12LightRecordV1 &
 				normal *= inverseNorm;
 				const float offset = sign * ( clip[dim][3] - ndc * clip[3][3] ) * inverseNorm;
 				const float distance = DotProduct( normal, origin ) + offset;
-				// Maximum along the plane normal is at the sphere pole, the cone rim, or the apex.
-				const float d = DotProduct( normal, axis );
-				const float rim = cosine * d + sine * CrossProduct( normal, axis ).Length();
-				const float reach = d >= cosine ? 1.0f : MAX( 0.0f, rim );
+				const float reach = conical ? ConeReach( cone, normal ) : 1.0f;
 				// Leave a quarter unit of slack for world-to-clip and depth reconstruction roundoff.
 				const bool outside = distance + light.cullRadius * reach < -0.25f;
 				const bool searchUpperHalf = side < 0 ? outside : !outside;
@@ -242,7 +267,7 @@ void FillEntry( const DX12LightCullView &view, int source, const DX12LightCullLi
 	const Vector origin( light.origin[0], light.origin[1], light.origin[2] );
 	const bool enclosesEye = ( origin - view.eye ).LengthSqr() < radius * radius;
 	entry.source = source;
-	// The frozen sort key is the range sphere's near point; the cone only tightens the tile rect.
+	// The frozen sort key is the range sphere's near point; tightening must not reorder the light sum.
 	const float sphereDepth = DotProduct( origin - view.eye, view.forward );
 	entry.nearDepth = sphereDepth - radius;
 	entry.farDepth = sphereDepth + radius;
@@ -423,7 +448,7 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 			slots->lightSlots[source.owner] : noSlot;
 	}
 
-	// Depth bins: sorted by the range sphere's near point, so a bin's candidates are one index range.
+	// Keep the sphere sort order, but bound each ordinary spotlight's depth by its sphere/cone intersection.
 	const int words = ( total + 31 ) / 32;
 	const bool cull = r_pbr_light_cull.GetBool();
 	float farDepth = 1.0f;
@@ -431,16 +456,32 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 		if ( g_Entries[i].farDepth != FLT_MAX ) farDepth = MAX( farDepth, g_Entries[i].farDepth );
 	farDepth = MAX( farDepth, view.zNear + 1.0f );
 	const float binsPerUnit = DX12_LIGHT_ZBIN_COUNT / farDepth;
-	// first[bin] = earliest record whose sphere reaches the bin (suffix minimum of the far bin), last[bin] =
-	// latest record whose sphere begins at or before the bin (a prefix over the near-sorted records). This is
-	// exact for the min/max record range and needs one sweep instead of one pass per record per bin.
-	int farIndex[DX12_LIGHT_ZBIN_COUNT];
+	// Sweep the first and last index whose depth interval can reach each bin. Every bin still names one
+	// inclusive record range, including any holes, without changing the order of records inside it.
+	int nearIndex[DX12_LIGHT_ZBIN_COUNT], farIndex[DX12_LIGHT_ZBIN_COUNT];
 	for ( int i = 0; i < DX12_LIGHT_ZBIN_COUNT; ++i )
-		farIndex[i] = -1;
+		nearIndex[i] = farIndex[i] = -1;
 	for ( int i = 0; i < total; ++i )
 	{
-		const int farBin = g_Entries[i].farDepth == FLT_MAX ? DX12_LIGHT_ZBIN_COUNT - 1 :
-			clamp( (int)floorf( MAX( g_Entries[i].farDepth, 0.0f ) * binsPerUnit ), 0, DX12_LIGHT_ZBIN_COUNT - 1 );
+		const LightCullEntry &entry = g_Entries[i];
+		const DX12LightRecordV1 &light = g_Records[i];
+		float nearDepth = entry.nearDepth, lightFar = entry.farDepth;
+		LightConeWindow cone;
+		if ( cull && light.cullRadius > 0.0f && ( light.slots & DX12_LIGHT_SLOT_PROJECTED ) == 0 &&
+			GetConeWindow( light, cone ) )
+		{
+			const Vector origin( light.origin[0], light.origin[1], light.origin[2] );
+			const float centerDepth = DotProduct( origin - view.eye, view.forward );
+			// Match the tile guard for camera/receiver reconstruction roundoff.
+			const float nearReach = light.cullRadius * ConeReach( cone, -view.forward );
+			const float farReach = light.cullRadius * ConeReach( cone, view.forward );
+			nearDepth = MAX( nearDepth, centerDepth - nearReach - 0.25f );
+			lightFar = MIN( lightFar, centerDepth + farReach + 0.25f );
+		}
+		const int nearBin = clamp( (int)floorf( MAX( nearDepth, 0.0f ) * binsPerUnit ), 0, DX12_LIGHT_ZBIN_COUNT - 1 );
+		const int farBin = lightFar == FLT_MAX ? DX12_LIGHT_ZBIN_COUNT - 1 :
+			clamp( (int)floorf( MAX( lightFar, 0.0f ) * binsPerUnit ), 0, DX12_LIGHT_ZBIN_COUNT - 1 );
+		nearIndex[nearBin] = i;
 		if ( farIndex[farBin] < 0 )
 			farIndex[farBin] = i;
 	}
@@ -451,23 +492,16 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 			firstRun = firstRun < 0 ? farIndex[bin] : MIN( firstRun, farIndex[bin] );
 		farIndex[bin] = firstRun;
 	}
-	int nearLast = 0;
+	int nearLast = -1;
 	for ( int bin = 0; bin < DX12_LIGHT_ZBIN_COUNT; ++bin )
 	{
-		while ( nearLast < total )
-		{
-			const int nearBin = clamp( (int)floorf( MAX( g_Entries[nearLast].nearDepth, 0.0f ) * binsPerUnit ), 0,
-				DX12_LIGHT_ZBIN_COUNT - 1 );
-			if ( nearBin > bin )
-				break;
-			++nearLast;
-		}
+		nearLast = MAX( nearLast, nearIndex[bin] );
 		if ( !cull && total )
 			g_ZBins[bin] = 0 | ( ( total - 1 ) << 16 );
-		else if ( farIndex[bin] < 0 || farIndex[bin] > nearLast - 1 )
+		else if ( farIndex[bin] < 0 || farIndex[bin] > nearLast )
 			g_ZBins[bin] = DX12_LIGHT_ZBIN_EMPTY;
 		else
-			g_ZBins[bin] = (uint32)farIndex[bin] | ( (uint32)( nearLast - 1 ) << 16 );
+			g_ZBins[bin] = (uint32)farIndex[bin] | ( (uint32)nearLast << 16 );
 	}
 
 	stage.End();
@@ -510,7 +544,7 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 				for ( int i = first; i < last; ++i )
 				{
 					LightCullEntry &entry = g_Entries[i];
-					TightenSpotWindow( view, g_Records[i], entry );
+					TightenTileWindow( view, g_Records[i], entry );
 					if ( entry.x0 == entry.x1 || entry.y0 == entry.y1 )
 						continue;
 					const int offset = i - first, group = offset >> 5;

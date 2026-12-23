@@ -185,26 +185,37 @@ void main( uint3 id : SV_DispatchThreadID )
 						float2 hitContinuous = lerp( ray.pixel0, ray.pixel1, hitU );
 						float2 receiverContinuous = float2( r.localPixel ) + 0.5;
 						float hitDistance = length( hitWorld - r.P );
-#if RAY_RECONSTRUCTION
-						float3 color = gSceneColor.Load( int3( hitPixel, 0 ) ).rgb;
-#else
-						float mip = SSR_SampleMip( hitWorld, hitContinuous, hitDistance, pdf );
-						// The chain starts at mip one. Only the first trilinear interval spans both textures.
-						float2 uv = hitContinuous / gSSRSizes.xy;
-						float3 color = gSceneColor.SampleLevel( gLinearClamp, uv, max( mip - 1.0, 0.0 ) ).rgb;
-						[branch] if ( mip < 1.0 )
-							color = lerp( gBaseColor.SampleLevel( gLinearClamp, uv, 0 ).rgb, color, mip );
-#endif
-						[branch] if ( gSSRAmbient.w != 0.0 )
-							color *= saturate( gAmbient.SampleLevel( gLinearClamp, hitContinuous * gSSRAmbient.xy, 0.0 ) * gSSRAmbient.z );
 						float confidence = SSR_EdgeFade( receiverContinuous ) * SSR_EdgeFade( hitContinuous ) *
 							( 1.0 - smoothstep( 0.8 * gSSRTrace.x, gSSRTrace.x, hitDistance ) ) *
 							( 1.0 - saturate( hitSeparation / gSSRTrace.y ) );
-						if ( confidence > 0.0 )
+						[branch] if ( confidence > 0.0 )
 						{
+#if RAY_RECONSTRUCTION
+							float3 color = gSceneColor.Load( int3( hitPixel, 0 ) ).rgb;
+#else
+							float mip = SSR_SampleMip( hitWorld, hitContinuous, hitDistance, pdf );
+							// The chain starts at mip one. Only the open first trilinear interval needs both textures.
+							float2 uv = hitContinuous / gSSRSizes.xy;
+							float3 color;
+							[branch] if ( mip <= 0.0 )
+								color = gBaseColor.SampleLevel( gLinearClamp, uv, 0.0 ).rgb;
+							else
+							{
+								color = gSceneColor.SampleLevel( gLinearClamp, uv, max( mip - 1.0, 0.0 ) ).rgb;
+								[branch] if ( mip < 1.0 )
+									color = lerp( gBaseColor.SampleLevel( gLinearClamp, uv, 0.0 ).rgb, color, mip );
+							}
+#endif
+							[branch] if ( gSSRAmbient.w != 0.0 )
+							{
+								float ao = gAmbient.SampleLevel( gLinearClamp, hitContinuous * gSSRAmbient.xy, 0.0 );
+								color *= saturate( ao * gSSRAmbient.z );
+							}
 #if RAY_RECONSTRUCTION == 1
 							distanceGuide = hitDistance;
-							result = float4( SSR_RawHitCorrection( r, color, confidence, hitDistance ), confidence );
+							result.a = confidence;
+							[branch] if ( gSSRLimits.w == 0.0 )
+								result.rgb = SSR_RawHitCorrection( r, color, confidence, hitDistance );
 #else
 							result = float4( color, confidence );
 							rayOut = float4( hitWorld, pdf );

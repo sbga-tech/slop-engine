@@ -317,6 +317,10 @@ float PBR_LocalVisibility( bool smoothReceiver, PBRLightRecord light, uint slots
 	[branch] if ( overlaySlot != PBR_LIGHT_SLOT_NONE )
 	{
 		float weight = saturate( g_LightShadowSlots[overlaySlot].depthPlaneWeight.w );
+#if defined( PBR_DEFERRED_SKIP_UNUSED_SHADOWS )
+		// At zero overlay weight neither the work chart nor the contact mask can change static visibility.
+		[branch] if ( weight == 0.0 ) return staticVisibility;
+#endif
 #if defined( PBR_LEAN )
 		float dynamicVisibility = min( PBR_ShadowOverlayCompare( slots, positionWS - light.originRadius.xyz, positionWS, normal ), staticVisibility );
 		visibility = lerp( staticVisibility, dynamicVisibility, weight );

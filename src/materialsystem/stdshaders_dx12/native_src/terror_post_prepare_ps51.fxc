@@ -2,6 +2,7 @@
 // ported to native input/output and constant buffers. Combo directives are the ps20b set.
 #define DX12_LEGACY_PS20B 1
 #include "dx12_preamble.h"
+#include "postfx_rcas.hlsli"
 // Original downsample_nohdr_ps20b (CRC 980300DD, static 0, dynamic 0/1)
 // and blurfilter_ps20b (CRC E5CB3C54, static 4/9, dynamic 0).
 // STATIC: "PASS" "0..4"
@@ -32,11 +33,23 @@ float3 LinearToRetailSRGB( float3 color )
 
 float3 DownsampleTap( float2 uv )
 {
+#if PASS == 0 && !FLOAT_BACK_BUFFER
+	// UNORM holds perceptual codes. Decode before interpolation, not after:
+	// filtering across a dark silhouette in sRGB would change local contrast.
+	float2 p = uv / TexelSize - 0.5;
+	int2 first = int2( floor( p ) );
+	int2 last = int2( round( rcp( TexelSize ) ) ) - 1;
+	int2 lo = clamp( first, 0, last ), hi = clamp( first + 1, 0, last );
+	float3 a = PostDecode( TexSampler.tex.Load( int3( lo, 0 ) ).rgb );
+	float3 b = PostDecode( TexSampler.tex.Load( int3( hi.x, lo.y, 0 ) ).rgb );
+	float3 c = PostDecode( TexSampler.tex.Load( int3( lo.x, hi.y, 0 ) ).rgb );
+	float3 d = PostDecode( TexSampler.tex.Load( int3( hi, 0 ) ).rgb );
+	float2 w = frac( p );
+	return LinearToRetailSRGB( lerp( lerp( a, b, w.x ), lerp( c, d, w.x ), w.y ) );
+#else
 	float3 color = TexSampler.tex.Sample( TexSampler.smp, uv ).rgb;
-#if FLOAT_BACK_BUFFER
-	color = LinearToRetailSRGB( color / max( HDRPeak, 1.0f ) );
+	return LinearToRetailSRGB( color / max( HDRPeak, 1.0f ) );
 #endif
-	return color;
 }
 
 struct DX12_LEGACY_PS_INPUT

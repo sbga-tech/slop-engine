@@ -279,6 +279,8 @@ void ShadowMapsDX12_SetDynamicLights( const DeferredLight_t *lights, int count )
 // from the BSP entity string at admission through ShadowMapLightDiskV7::sourceEntity); false on ordinary maps or when
 // the key is absent/0. CVAR overrides live in ClientView.
 bool ShadowMapsDX12_VolumetricSunEnabled();
+// March-only material constants: two exact 16-bit halves of the first light mask and the word limit.
+void ShadowMapsDX12_VolumeWords( float output[4] );
 // Bracket the enabled main-volume scope (ScreenSpaceDX12_BeginVolumetrics/DrawVolumetrics). Begin applies the map's
 // baked .hspot records (vrad_restir pairs fake beams with light_spots at compile time): each live registered beam at
 // its authored pose (start within 1 unit, axis within 2 degrees) pairs with its record's light, once per outer main

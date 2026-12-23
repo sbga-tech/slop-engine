@@ -95,7 +95,8 @@ static const char *const s_PostComputeVarNames[POST_COMPUTE_VAR_COUNT] =
 static const char *const s_PostPassNames[PostPassCount] =
 {
 	"downsample", "upsample", "flare_threshold", "flare", "kawase_down", "kawase_up", "glare",
-	"bloom_first", "glare_reduce", "awb", "jpeg", "dof", "dof_msaa"
+	"bloom_first", "glare_reduce", "awb", "jpeg", "dof", "dof_msaa", "flare_threshold_kawase",
+	"downsample_tiled", "bloom_first_tiled", "upsample_tiled", "kawase_round_trip", "glare_tiled"
 };
 
 enum RcasVar_t
@@ -167,17 +168,29 @@ static int s_nAwbState = 0;
 static bool s_bAwbStateValid = false;
 static bool s_bAwbBodycam = false;
 static CTextureReference s_Composite;
+// Created by the frame producer. Replacing the backing format drains queued uses of the named targets.
+static CTextureReference s_PackedComposite, s_PackedGrade;
+static int s_PackedRequest = 0;
+static const ImageFormat kPostFormats[] = {
+	IMAGE_FORMAT_RGBA16161616F, IMAGE_FORMAT_RGBA1010102, IMAGE_FORMAT_R11G11B10F, IMAGE_FORMAT_RGBA8888
+};
 static CTextureReference s_LensDirt;
 static PostComputePass s_BloomFirst{ PostBloomFirst };
+static PostComputePass s_BloomFirstTiled{ PostBloomFirstTiled };
+static PostComputePass s_BloomDownsampleTiled[kBloomLevels - 1];
+static PostComputePass s_BloomUpsampleTiled[kBloomLevels - 1];
 static PostComputePass s_BloomDownsample[kBloomLevels - 1];
 static PostComputePass s_BloomUpsample[kBloomLevels - 1];
 static PostComputePass s_FlareThreshold{ PostFlareThreshold };
 static PostComputePass s_FlareInputBlurDown{ PostKawaseDown };
+static PostComputePass s_FlareThresholdKawase{ PostFlareThresholdKawase };
 static PostComputePass s_FlareInputBlurUp{ PostKawaseUp };
 static PostComputePass s_FlareMaterial{ PostFlare };
 static PostComputePass s_FlareBlurDown{ PostKawaseDown };
 static PostComputePass s_FlareBlurUp{ PostKawaseUp };
+static PostComputePass s_FlareRoundTrip{ PostKawaseRoundTrip };
 static PostComputePass s_GlareMaterial{ PostGlare };
+static PostComputePass s_GlareTiled{ PostGlareTiled };
 static PostComputePass s_GlareReduce{ PostGlareReduce };
 static PostComputePass s_AwbReduce{ PostAwb };
 static PostMaterial_t s_CompositeMaterial;
@@ -284,6 +297,12 @@ static Extent PostTextureExtent( ITexture *texture )
 	return { static_cast<uint32>( texture->GetActualWidth() ), static_cast<uint32>( texture->GetActualHeight() ) };
 }
 
+// Fixed-phase 2:1 filters can share the hardware-filtered taps without changing the sampling lattice.
+static bool IsExactHalf( Extent fine, Extent coarse )
+{
+	return fine.width == 2 * coarse.width && fine.height == 2 * coarse.height;
+}
+
 // Extra image is u1 for first bloom, t1 for upsample/glare/AWB/local contrast, and absent otherwise.
 static void RunPostPass( IMatRenderContextDX12 &native, PostComputePass &pass,
     PostImage source, PostImage destination, float p0, float p1, int texelScale = 1, PostImage extra = {},
@@ -338,6 +357,10 @@ static float BloomThreshold() { return mat_postfx_bloom_threshold.GetFloat() * e
 // Not archived and not in the options: Normal is the shipped post, Extra a console comparison for one session.
 static ConVar mat_postfx_compact( "mat_postfx_compact", "1", FCVAR_RELEASE,
 	"Post effects: 0 extra, 1 normal" );
+static ConVar mat_postfx_fuse( "mat_postfx_fuse", "1", FCVAR_RELEASE,
+	"Fuse compatible DX12 post effects without changing effect settings" );
+static ConVar mat_postfx_buffer_format( "mat_postfx_buffer_format", "2", FCVAR_RELEASE,
+	"SDR post buffers: 0 FP16, 1 RGB10A2 sRGB, 2 R11G11B10F linear, 3 RGBA8 sRGB", true, 0.f, true, 3.f );
 static ConVar mat_postfx_lensdirt( "mat_postfx_lensdirt", "0.5", FCVAR_ARCHIVE, "Lens dirt strength" );
 static ConVar mat_postfx_lensdirt_enable( "mat_postfx_lensdirt_enable", "1", FCVAR_ARCHIVE, "Show lens dirt in bloom", true, 0.f, true, 1.f );
 static ConVar mat_postfx_lensflare( "mat_postfx_lensflare", "0.01", FCVAR_ARCHIVE, "Lens flare brightness" );
@@ -508,10 +531,14 @@ void PostProcessDX12_CreateRenderTargets( IMaterialSystem *pMaterialSystem, IMat
 		auto &material = s_PostComputeMaterials[pass];
 		CreateMaterial( material, pMaterialSystem, CFmtStr( "dx12/postfx_compute_%s", s_PostPassNames[pass] ), keys,
 			s_PostComputeVarNames, POST_COMPUTE_VAR_COUNT );
-		computeReady &= MaterialValid( material );
+		computeReady &= pass >= PostFlareThresholdKawase || MaterialValid( material );
 	}
 	for ( auto &pass : s_BloomUpsample )
 		pass.m_Pass = PostUpsample;
+	for ( auto &pass : s_BloomDownsampleTiled )
+		pass.m_Pass = PostDownsampleTiled;
+	for ( auto &pass : s_BloomUpsampleTiled )
+		pass.m_Pass = PostUpsampleTiled;
 	CreateMaterial( s_CompositeMaterial, pMaterialSystem, "dx12/postfx_composite", new KeyValues( "DX12_PostFXComposite" ),
 		s_CompositeVarNames, ARRAYSIZE( s_CompositeVarNames ) );
 	CreateMaterial( s_RcasMaterial, pMaterialSystem, "dx12/postfx_rcas", new KeyValues( "DX12_PostFXRcas" ),
@@ -538,6 +565,9 @@ void PostProcessDX12_Shutdown()
 	for ( int i = 0; i < ARRAYSIZE( s_AwbState ); ++i )
 		s_AwbState[i].Shutdown();
 	s_Composite.Shutdown();
+	s_PackedComposite.Shutdown();
+	s_PackedGrade.Shutdown();
+	s_PackedRequest = 0;
 	s_LensDirt.Shutdown();
 	s_nAwbState = 0;
 	s_bAwbStateValid = false;
@@ -552,6 +582,34 @@ bool PostProcessDX12_Active()
 	return s_bDX12 && mat_postfx_dx12.GetBool() && s_bRenderTargetsReady && s_bMaterialsReady && s_pShaderAPIDX12;
 }
 
+static void PreparePackedPost( int mode )
+{
+	if ( !mode || s_PackedRequest == mode )
+		return;
+
+	// Reuse the same two names across comparisons. Never change the engine's shared
+	// frame copy: DOF, glow, exposure and transition effects still expect linear FP16.
+	const ImageFormat format = kPostFormats[mode];
+	const uint32 flags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_NOMIP;
+	s_pPostSystem->OverrideRenderTargetAllocation( true );
+	auto create = [&]( const char *name, CTextureReference &target )
+	{
+		ITexture *texture = s_pPostSystem->CreateRenderTarget( { name, 1, 1, RT_SIZE_FULL_FRAME_BUFFER,
+			format, MATERIAL_RT_DEPTH_NONE, flags, 0, 0 } );
+		if ( !texture || texture->IsError() || texture->GetImageFormat() != format )
+			return false;
+		if ( target != texture )
+			target.Init( texture );
+		return true;
+	};
+	const bool ready = create( "_rt_PostFXPacked", s_PackedComposite ) &&
+		create( "_rt_PostFXGrade", s_PackedGrade );
+	s_pPostSystem->OverrideRenderTargetAllocation( false );
+	s_PackedRequest = mode;
+	if ( !ready )
+		Warning( "DX12 post: SDR format %d unavailable, retaining FP16\n", mode );
+}
+
 // Per-frame settings read outside this file: the renderer's HDR output state (a plain store, no render context)
 // and the tone curve of this frame's composite for display-referred materials.
 void PostProcessDX12_SubmitFrameConfig()
@@ -560,6 +618,8 @@ void PostProcessDX12_SubmitFrameConfig()
 		return;
 	const int status = DisplayStatus();
 	const bool bHdr = PostProcessDX12_Active() && mat_hdr_output.GetBool() && SHADERAPIDX12_HDR_DISPLAY_TYPE( status ) == SHADERAPIDX12_HDR_DISPLAY_HDR && s_pShaderAPIDX12->HdrOutputCapable();
+	if ( !bHdr && PostProcessDX12_Active() && !mat_postfx_bodycam.GetBool() )
+		PreparePackedPost( mat_postfx_buffer_format.GetInt() );
 	if ( bHdr && mat_hdr_output_max_nits.GetInt() <= 0 )
 	{
 		const int nits = DisplayNits( status );
@@ -603,7 +663,8 @@ bool PostProcessDX12_CanFuseGrade( int x, int y, int w, int h, float flBloomScal
 
 bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale,
 	bool bColorCorrection, float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled,
-	const PostGradeDX12_t *pGrade, ITexture *pFrameCopy, bool bExposureValid, bool bDirectGrade )
+	const PostGradeDX12_t *pGrade, ITexture *pFrameCopy, bool bExposureValid, bool bDirectGrade,
+	PostSharpenDX12_t *pSharpenGrade )
 {
 	if ( !PostProcessDX12_Active() || w <= 0 || h <= 0 )
 		return false;
@@ -648,6 +709,9 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	    s_AwbState[0].IsValid() && s_AwbState[1].IsValid();
 	const bool bFlareInput = bFlare || bGlare;
 	const float flBodycamK = bBodycam ? mat_postfx_bodycam_distortion.GetFloat() : 0.f;
+	// Keep diagnostic renders on the original kernels, and compare the optimized path with mat_postfx_fuse 0.
+	const bool bFuse = mat_postfx_fuse.GetBool() && !nDebugView && !bBodycam;
+	const auto optimized = [bFuse]( PostPass pass ) { return bFuse && MaterialValid( s_PostComputeMaterials[pass] ); };
 	const bool bPrefilter = bBodycam && ( flBodycamK > 0.f || mat_postfx_bodycam_field_curvature.GetFloat() > 0.f || mat_postfx_bodycam_astigmatism.GetFloat() > 0.f );
 	const bool bDirt = !bBodycam && ( bBloom || nDebugView == 4 ) && s_LensDirt.IsValid() && mat_postfx_lensdirt_enable.GetBool() && mat_postfx_lensdirt.GetFloat() > 0.f;
 
@@ -658,6 +722,7 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	const int nFirstMip = 1 + nDropFinest;
 	const int nCompositeMip = mat_postfx_compact.GetBool() ? nFirstMip : 1;
 	const int nLayers = kBloomLevels - nDropFinest;
+	const Extent bloomSize = PostTextureExtent( s_BloomDown );
 	// The first level writes the soft-thresholded exposed scene for the bloom and the plain exposed scene for the
 	// lens flare, the latter into the up chain's mip, which the layer sum overwrites only after the flare has read it.
 	if ( bBloom || bFlareInput || bPrefilter )
@@ -672,13 +737,20 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 		else
 		{
 			const float extract[4] = { mat_postfx_bloom_boost.GetFloat(), pGrade ? 1.f : 0.f, 0.f, 0.f };
-			RunPostPass( *native, s_BloomFirst, { pScene }, { s_BloomDown, nFirstMip },
+			const bool tiled = nDropFinest == 0 && optimized( PostBloomFirstTiled ) &&
+				IsExactHalf( PostTextureExtent( pScene ), MipExtent( bloomSize, NativePostMip( s_BloomDown, nFirstMip ) ) );
+			RunPostPass( *native, tiled ? s_BloomFirstTiled : s_BloomFirst, { pScene }, { s_BloomDown, nFirstMip },
 			    flExposure, BloomThreshold(), 1 << nDropFinest, { s_BloomUp, nFirstMip }, extract );
 		}
 		const int nLastDownMip = bBloom ? kBloomLevels : nFirstMip;
 		for ( int nMip = nFirstMip; nMip < nLastDownMip; ++nMip )
 		{
-			RunPostPass( *native, s_BloomDownsample[nMip - 1], { s_BloomDown, nMip },
+			const int mip = NativePostMip( s_BloomDown, nMip );
+			const Extent dst = MipExtent( bloomSize, mip + 1 );
+			const bool tiled = dst.width >= 8 && dst.height >= 8 && optimized( PostDownsampleTiled ) &&
+				IsExactHalf( MipExtent( bloomSize, mip ), dst );
+			RunPostPass( *native, tiled ? s_BloomDownsampleTiled[nMip - 1] : s_BloomDownsample[nMip - 1],
+			    { s_BloomDown, nMip },
 			    { s_BloomDown, nMip + 1 }, 1.f, 0.f );
 		}
 	}
@@ -711,19 +783,43 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	// Lens flare (Froyok): the plain first bloom level is thresholded into the flare input and stabilised by one
 	// dual Kawase step through its mip 1. Ghosts and halo are built from it and softened by another
 	// dual Kawase step; the glare star gathers from the input's eighth-resolution mip 1.
+	ITexture *pFlareOutput = s_Flare;
 	if ( bFlareInput )
 	{
 		PIXEVENT( pRenderContext, bFlare && bGlare ? "Lens flare and glare" : bFlare ? "Lens flare" : "Lens glare" );
-		RunPostPass( *native, s_FlareThreshold, { s_BloomUp, nFirstMip }, { s_FlareInput },
-		    mat_postfx_lensflare_threshold.GetFloat(), MAX( mat_postfx_lensflare_threshold_range.GetFloat(), 0.01f ) );
-		RunPostPass( *native, s_FlareInputBlurDown, { s_FlareInput }, { s_FlareInput, 1 }, 0.f, 0.f );
+		const float threshold = mat_postfx_lensflare_threshold.GetFloat();
+		const float range = MAX( mat_postfx_lensflare_threshold_range.GetFloat(), 0.01f );
+		const Extent flareSize = PostTextureExtent( s_FlareInput );
+		// The paired kernel uses exact half-texel filter weights; keep hardware filtering for odd footprints.
+		if ( mat_postfx_fuse.GetBool() && flareSize.width % 2 == 0 && flareSize.height % 2 == 0 &&
+			MaterialValid( s_PostComputeMaterials[PostFlareThresholdKawase] ) )
+		{
+			PIXEVENT( pRenderContext, "Fused flare threshold and Kawase downsample" );
+			RunPostPass( *native, s_FlareThresholdKawase, { s_BloomUp, nFirstMip }, { s_FlareInput, 1 },
+				threshold, range );
+		}
+		else
+		{
+			RunPostPass( *native, s_FlareThreshold, { s_BloomUp, nFirstMip }, { s_FlareInput }, threshold, range );
+			RunPostPass( *native, s_FlareInputBlurDown, { s_FlareInput }, { s_FlareInput, 1 }, 0.f, 0.f );
+		}
 		if ( bFlare )
 		{
 			// Glare reads mip 1 directly; this upsample is only needed by ghosts and halo.
 			RunPostPass( *native, s_FlareInputBlurUp, { s_FlareInput, 1 }, { s_FlareInput }, 0.f, 0.f );
 			RunPostPass( *native, s_FlareMaterial, { s_FlareInput }, { s_Flare }, 0.f, 0.f );
-			RunPostPass( *native, s_FlareBlurDown, { s_Flare }, { s_Flare, 1 }, 0.f, 0.f );
-			RunPostPass( *native, s_FlareBlurUp, { s_Flare, 1 }, { s_Flare }, 0.f, 0.f );
+			if ( optimized( PostKawaseRoundTrip ) && IsExactHalf( flareSize, MipExtent( flareSize, 1 ) ) )
+			{
+				// The flare generator finished reading mip zero; glare still reads mip one.
+				PIXEVENT( pRenderContext, "Fused flare output blur" );
+				RunPostPass( *native, s_FlareRoundTrip, { s_Flare }, { s_FlareInput }, 0.f, 0.f );
+				pFlareOutput = s_FlareInput;
+			}
+			else
+			{
+				RunPostPass( *native, s_FlareBlurDown, { s_Flare }, { s_Flare, 1 }, 0.f, 0.f );
+				RunPostPass( *native, s_FlareBlurUp, { s_Flare, 1 }, { s_Flare }, 0.f, 0.f );
+			}
 		}
 		if ( bGlare )
 		{
@@ -732,9 +828,12 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 			RunPostPass( *native, s_GlareReduce, { s_FlareInput, 1 }, { s_GlareBounds }, 0.f, 0.f );
 			RunPostPass( *native, s_GlareReduce, { s_GlareBounds },
 			    { s_GlareBounds, kGlareBoundsMip }, 0.f, 0.f );
-			RunPostPass( *native, s_GlareMaterial, { s_FlareInput, 1 }, { s_Glare },
+			const Extent glareSource = MipExtent( flareSize, 1 );
+			const bool tiled = optimized( PostGlareTiled ) && glareSource.width >= kGlareBoundsSize &&
+				glareSource.height >= kGlareBoundsSize;
+			RunPostPass( *native, tiled ? s_GlareTiled : s_GlareMaterial, { s_FlareInput, 1 }, { s_Glare },
 			    flGlareIntensity, MAX( mat_postfx_glare_divider.GetFloat(), 0.01f ), 1,
-			    { s_GlareBounds, kGlareBoundsMip } );
+			    { s_GlareBounds, tiled ? 0 : kGlareBoundsMip } );
 		}
 	}
 
@@ -750,7 +849,11 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 				break;
 			const bool carried = nMip < nFirstMip;
 			const PostImage source = carried ? PostImage{ s_BloomUp, nMip + 1 } : PostImage{ s_BloomDown, nMip };
-			RunPostPass( *native, s_BloomUpsample[i], source, { s_BloomUp, nMip },
+			const int mip = NativePostMip( s_BloomUp, nMip );
+			const Extent dst = MipExtent( bloomSize, mip );
+			const bool tiled = dst.width >= 16 && dst.height >= 16 && optimized( PostUpsampleTiled ) &&
+				IsExactHalf( dst, MipExtent( bloomSize, mip + 1 ) );
+			RunPostPass( *native, tiled ? s_BloomUpsampleTiled[i] : s_BloomUpsample[i], source, { s_BloomUp, nMip },
 			    carried ? 0.f : 1.f, 0.f, 1, { i == 0 ? s_BloomDown : s_BloomUp, nMip + 1 } );
 		}
 	}
@@ -819,7 +922,19 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	const float composite1[4] = { bBodycam ? mat_postfx_bodycam_pixel_aspect.GetFloat() : mat_postfx_lensdirt.GetFloat(), flVeiling / nLayers,
 		static_cast<float>( NativePostMip( s_BloomUp, nCompositeMip ) ),
 		bCompactSharpen ? exp2f( -Clamp( mat_postfx_sharpen.GetFloat(), 0.f, 1.f ) ) : 0.f };
-	const float output[4] = { static_cast<float>( bHdr ? 1 : 0 ), 0.f, 0.f, 0.f };
+	const int mode = mat_postfx_buffer_format.GetInt();
+	const auto matches = [=]( ITexture *target )
+	{
+		return target && !target->IsError() && target->GetImageFormat() == kPostFormats[mode] &&
+			target->GetActualWidth() == w && target->GetActualHeight() == h;
+	};
+	const bool packed = mode && fullFrame && bDirectGrade && pSharpenGrade && !bHdr && !nDebugView &&
+		matches( s_PackedComposite ) && matches( s_PackedGrade );
+	const bool encoded = packed && kPostFormats[mode] != IMAGE_FORMAT_R11G11B10F;
+	// Packed SDR defers display dithering until the grade. UNORM stores the encoded AgX result.
+	const int packedFlag = 128, encodedFlag = 256;
+	const int flags = ( bHdr ? 1 : 0 ) | ( packed ? packedFlag : 0 ) | ( encoded ? encodedFlag : 0 );
+	const float output[4] = { static_cast<float>( flags ), 0.f, 0.f, 0.f };
 	PostMaterial_t &composite = s_CompositeMaterial;
 	const float noGrade[4] = {};
 	SetVector4( composite, COMPOSITE_FINISH, pGrade ? pGrade->finish : noGrade );
@@ -843,7 +958,7 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	SetTexture( composite, COMPOSITE_BLOOM, s_BloomUp );
 	if ( bBodycam )
 		SetTexture( composite, COMPOSITE_PREFILTER, s_BloomDown );
-	SetTexture( composite, COMPOSITE_FLARE, s_Flare );
+	SetTexture( composite, COMPOSITE_FLARE, pGrade ? static_cast<ITexture *>( s_Flare ) : pFlareOutput );
 	SetTexture( composite, COMPOSITE_GLARE, s_Glare );
 	SetTexture( composite, COMPOSITE_DIRT, s_LensDirt );
 	if ( bAwb )
@@ -881,14 +996,34 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	// RCAS reads the intermediate, so the histogram texture is dead by the time we overwrite it.
 	// A single-pass composite must never sample its own render target.
 	const bool separateSharpen = bSharpen && !bCompactSharpen;
+	ITexture *pComposite = s_Composite;
 	ITexture *pOutput = fullFrame && bDirectGrade && ( separateSharpen || pScene != pFrameCopy ) ? pFrameCopy : nullptr;
+	if ( packed )
+	{
+		pComposite = s_PackedComposite;
+		pOutput = s_PackedGrade;
+	}
 	if ( separateSharpen || bJpeg )
 	{
 		{
-			PIXEVENT( pRenderContext, "Post FX intermediate composite" );
-			pRenderContext->PushRenderTargetAndViewport( s_Composite );
+			const char *event = !packed ? "Post FX intermediate composite" :
+				mode == 1 ? "Post FX RGB10A2" : mode == 2 ? "Post FX R11G11B10F" : "Post FX RGBA8";
+			PIXEVENT( pRenderContext, event );
+			pRenderContext->PushRenderTargetAndViewport( pComposite );
 			pRenderContext->DrawScreenSpaceRectangle( composite.m_Material, x, y, w, h, x, y, x + w - 1, y + h - 1, nTextureWidth, nTextureHeight );
 			pRenderContext->PopRenderTargetAndViewport();
+		}
+		const float flSharpness = bJpeg ? -1.f : Clamp( mat_postfx_sharpen.GetFloat(), 0.f, 1.f );
+		const float flNormScale = flPeak * flOutScale;
+		const float flTexelX = 1.f / nTextureWidth, flTexelY = 1.f / nTextureHeight;
+		if ( pSharpenGrade && pSharpenGrade->allowFusion && pOutput && separateSharpen && !nDebugView )
+		{
+			pSharpenGrade->pSource = pComposite;
+			pSharpenGrade->params[0] = 2.f * ( 1.f - flSharpness );
+			pSharpenGrade->params[1] = flNormScale;
+			pSharpenGrade->params[2] = flTexelX;
+			pSharpenGrade->params[3] = flTexelY;
+			return false;
 		}
 		if ( bJpeg )
 		{
@@ -897,11 +1032,12 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 			RunPostPass( *native, s_BodycamJpeg, { s_Composite }, { s_PostScene },
 			    static_cast<float>( nJpegQuality ), flOutScale, 1, {}, viewRect );
 		}
-		const float texelSize[4] = { 1.f / nTextureWidth, 1.f / nTextureHeight, 0.f, 0.f };
+		const bool bQuadReuse = bFuse && fullFrame && w % 2 == 0 && h % 2 == 0;
+		const float texelSize[4] = { flTexelX, flTexelY, bQuadReuse ? 1.f : 0.f, encoded ? 1.f : 0.f };
 		PostMaterial_t &rcas = s_RcasMaterial;
-		SetTexture( rcas, RCAS_BASE_TEXTURE, bJpeg ? s_PostScene : s_Composite );
-		SetFloat( rcas, RCAS_SHARPNESS, bJpeg ? -1.f : Clamp( mat_postfx_sharpen.GetFloat(), 0.f, 1.f ) );
-		SetFloat( rcas, RCAS_NORM_SCALE, flPeak * flOutScale );
+		SetTexture( rcas, RCAS_BASE_TEXTURE, bJpeg ? static_cast<ITexture *>( s_PostScene ) : pComposite );
+		SetFloat( rcas, RCAS_SHARPNESS, flSharpness );
+		SetFloat( rcas, RCAS_NORM_SCALE, flNormScale );
 		SetVector4( rcas, RCAS_TEXEL_SIZE, texelSize );
 		{
 			PIXEVENT( pRenderContext, bJpeg ? "Bodycam JPEG output" : "RCAS sharpening" );
@@ -918,6 +1054,12 @@ bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	if ( pOutput )
 	{
 		pRenderContext->SetRenderTarget( nullptr );
+		if ( packed )
+		{
+			pSharpenGrade->pSource = pOutput;
+			pSharpenGrade->params[1] = 1.f;
+			return false;
+		}
 		pRenderContext->SetFrameBufferCopyTexture( pOutput, 0 );
 	}
 	return pOutput != nullptr;

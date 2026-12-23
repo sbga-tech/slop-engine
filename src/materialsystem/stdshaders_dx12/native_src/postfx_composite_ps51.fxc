@@ -573,9 +573,11 @@ float4 main( PS_INPUT input ) : SV_Target0
 			e += ( n * 0.3 - 0.15 ) * gFinish.x * ( 0.8 * shadow + 0.2 );
 		}
 	}
-	// SDR leaves through an 8-bit swap chain: one code value of noise breaks the smooth bloom and flare gradients into
-	// grain instead of bands. The HDR swap chain is FP16 and needs none.
-	if ( ( flags & 1 ) == 0 )
+	// The grade dithers packed SDR once, after sharpening and LUTs. UNORM targets
+	// hold perceptual codes; the floating-point path keeps linear light.
+	[branch] if ( ( flags & 256u ) != 0 )
+		return DX12FinishPixel( float4( saturate( e ), 1 ), 0.0f );
+	if ( ( flags & 129u ) == 0 )
 		e += ( InterleavedGradientNoise( input.projPos.xy ) - 0.5 ) / 255.0;
 	float3 d = SRGBToLinear( e ) * peak;
 #if !COMPACT_IDLE

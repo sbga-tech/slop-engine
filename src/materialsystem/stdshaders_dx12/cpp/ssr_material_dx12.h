@@ -36,6 +36,7 @@ constexpr PassDesc kPasses[] = {
 static_assert( ARRAYSIZE( kPasses ) == PassCount, "SSR pass descriptors" );
 
 constexpr int kMaxInputs = 13, kMaxOutputs = 3;
+constexpr uint32 kMaxColorMipBatch = 3;
 
 #define SSR_MATRIX_PARAMS( X ) \
 	X( WORLD_TO_CLIP, worldToClip ) \
@@ -65,7 +66,7 @@ struct alignas( 16 ) Constants
 	float limits[4], temporal[4];
 	uint32 resolve[4];
 	float ambient[4];
-	float scene[4]; // x = the scene's linear light scale
+	float scene[4]; // x = linear light scale, y = number of output levels in a color mip dispatch
 };
 static_assert( sizeof( Constants ) == 384, "SSR compute constants ABI" );
 

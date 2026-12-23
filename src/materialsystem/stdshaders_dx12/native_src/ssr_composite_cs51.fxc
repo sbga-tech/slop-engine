@@ -65,16 +65,15 @@ bool SSR_InsideViewport( float2 local )
 	return all( local >= 0.0 ) && all( local < gSSRViewport.zw );
 }
 
-void SSR_LoadResolveAtLocal( SSRReceiver receiver, out float4 result, out float2 aux )
+void SSR_LoadResolveAtLocal( SSRReceiver receiver, int2 resolveSize, bool full, out float4 result, out float2 aux )
 {
 	int2 local = receiver.localPixel;
-	[branch] if ( SSR_FullResolve() )
+	[branch] if ( full )
 	{
 		result = gResolve.Load( int3( local, 0 ) );
 		aux = gResolveAux.Load( int3( local, 0 ) );
 		return;
 	}
-	int2 resolveSize = SSR_ResolveSize();
 	float2 coord = ( float2( local ) + 0.5 ) * float2( resolveSize ) / gSSRViewport.zw - 0.5;
 	int2 base = int2( floor( coord ) );
 	float2 fraction = frac( coord );
@@ -122,15 +121,6 @@ void SSR_LoadResolveAtLocal( SSRReceiver receiver, out float4 result, out float2
 	}
 }
 
-// Map the centre once per receiver, not once for each of the nine temporal clipping samples.
-void SSR_ResolveGrid( int2 local, out int2 center, out int2 stride )
-{
-	int2 size = SSR_ResolveSize();
-	bool full = SSR_FullResolve();
-	center = full ? local : min( int2( float2( local ) * float2( size ) / gSSRViewport.zw ), size - 1 );
-	stride = full ? SSR_TraceGroup() : int2( 1, 1 );
-}
-
 [numthreads( 8, 8, 1 )]
 void main( uint3 id : SV_DispatchThreadID )
 {
@@ -144,7 +134,9 @@ void main( uint3 id : SV_DispatchThreadID )
 	{
 		float4 current;
 		float2 currentAux;
-		SSR_LoadResolveAtLocal( r, current, currentAux );
+		int2 resolveSize = SSR_ResolveSize();
+		bool full = all( resolveSize == int2( gSSRViewport.zw ) );
+		SSR_LoadResolveAtLocal( r, resolveSize, full, current, currentAux );
 		color = current;
 		occlusion = currentAux.x;
 		[branch] if ( gSSRTemporal.x != 0.0 )
@@ -188,15 +180,22 @@ void main( uint3 id : SV_DispatchThreadID )
 				// Neighbourhood of the current resolve at the trace spacing: ( Y, Co, Cg, confidence ) and O.
 				float4 m1 = 0.0, m2 = 0.0;
 				float o1 = 0.0, o2 = 0.0;
-				int2 center, stride;
-				SSR_ResolveGrid( local, center, stride );
+				int2 center = full ? local : min( int2( float2( local ) * float2( resolveSize ) / gSSRViewport.zw ),
+					resolveSize - 1 );
+				int2 stride = full ? SSR_TraceGroup() : int2( 1, 1 );
 				[unroll] for ( int y = -1; y <= 1; ++y )
 				{
 					[unroll] for ( int x = -1; x <= 1; ++x )
 					{
-						int2 p = clamp( center + int2( x, y ) * stride, 0, SSR_ResolveSize() - 1 );
-						float4 s = gResolve.Load( int3( p, 0 ) );
-						float o = gResolveAux.Load( int3( p, 0 ) ).x;
+						float4 s = current;
+						float o = currentAux.x;
+						// With full-size resolve, these exact center values have already been loaded.
+						[branch] if ( !full || x != 0 || y != 0 )
+						{
+							int2 p = clamp( center + int2( x, y ) * stride, 0, resolveSize - 1 );
+							s = gResolve.Load( int3( p, 0 ) );
+							o = gResolveAux.Load( int3( p, 0 ) ).x;
+						}
 						float4 v = float4( SSR_ToYCoCg( s.rgb ), s.a );
 						m1 += v;
 						m2 += v * v;
@@ -219,7 +218,13 @@ void main( uint3 id : SV_DispatchThreadID )
 				occlusion = lerp( historyOcclusion, currentAux.x, blend );
 			}
 		}
-		delta = color.rgb * r.K - color.a * r.E - occlusion * r.S;
+		[branch] if ( gSSRLimits.w == 0.0 && ( any( color ) || occlusion != 0.0 ) )
+		{
+			float3 K, E, S;
+			float D;
+			SSR_ReceiverResponse( r, K, E, S, D );
+			delta = color.rgb * K - color.a * E - occlusion * S;
+		}
 	}
 	// In debug mode the backend replaces RGB instead of adding the signed delta.
 	gDeltaOut[id.xy] = gSSRLimits.w != 0.0

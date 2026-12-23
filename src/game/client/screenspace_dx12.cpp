@@ -583,6 +583,8 @@ void ScreenSpaceDX12_DrawVolumetrics( IMatRenderContext *context )
 		motion ? 1.f : 0.f, static_cast<float>( footprint ) };
 	const float control[]{ static_cast<float>( settings.control[0] ), static_cast<float>( settings.control[1] ),
 		static_cast<float>( settings.control[2] ), static_cast<float>( settings.control[3] ) };
+	float marchOutput[] = { output[0], 0.f, 0.f, 0.f };
+	ShadowMapsDX12_VolumeWords( marchOutput );
 	for ( const auto &pass : s_VolumePass )
 	{
 		pass.Mat( VolumeInverse, camera.clipToWorld );
@@ -590,7 +592,7 @@ void ScreenSpaceDX12_DrawVolumetrics( IMatRenderContext *context )
 		pass.Vec( VolumeEye, eye );
 		pass.Vec( VolumeForward, forward );
 		pass.Vec( VolumeSceneZ, sceneZ );
-		pass.Vec( VolumeOutputScale, output );
+		pass.Vec( VolumeOutputScale, &pass == &s_VolumePass[0] ? marchOutput : output );
 	}
 	auto &march = s_VolumePass[0];
 	auto &temporal = s_VolumePass[1];

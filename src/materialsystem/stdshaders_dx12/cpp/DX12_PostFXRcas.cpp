@@ -15,7 +15,7 @@ BEGIN_VS_SHADER( DX12_PostFXRcas, "DX12 post-processing RCAS sharpen" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( SHARPNESS, SHADER_PARAM_TYPE_FLOAT, "0", "Sharpness 0..1" )
 		SHADER_PARAM( NORMSCALE, SHADER_PARAM_TYPE_FLOAT, "1", "Input normalization scale" )
-		SHADER_PARAM( TEXELSIZE, SHADER_PARAM_TYPE_VEC4, "[1 1 0 0]", "Source texel size in x/y" )
+		SHADER_PARAM( TEXELSIZE, SHADER_PARAM_TYPE_VEC4, "[1 1 0 0]", "xy: inverse size, z: full quads, w: perceptually encoded SDR" )
 	END_SHADER_PARAMS
 
 	SHADER_FALLBACK
@@ -54,6 +54,8 @@ BEGIN_VS_SHADER( DX12_PostFXRcas, "DX12 post-processing RCAS sharpen" )
 			SET_DYNAMIC_VERTEX_SHADER( screenspaceeffect_vs51 );
 			DECLARE_DYNAMIC_PIXEL_SHADER( postfx_rcas_ps51 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( COPY_ONLY, flSharpness < 0.f );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( QUAD_REUSE, flSharpness >= 0.f && pTexel[2] != 0.f );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( ENCODED, pTexel[3] != 0.f );
 			SET_DYNAMIC_PIXEL_SHADER( postfx_rcas_ps51 );
 		}
 		Draw();

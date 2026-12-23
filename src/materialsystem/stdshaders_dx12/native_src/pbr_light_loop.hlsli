@@ -36,6 +36,7 @@ struct PBRLightLoopInputs
 #if defined( PBR_DEFERRED_HLSLI )
 	float3 relative;
 	float depth;
+	bool sunReceiver;
 #endif
 	ShadowMapReceiver shadow;
 	PBRReceiverAttributes receiver;
@@ -89,8 +90,12 @@ float3 PBR_ProjectedRecord( PBRLightRecord light, PBRLightLoopInputs i,
 	[branch] if ( i.sBump.angular == 0 && i.sBump.back == 0.0 && dot( i.sBump.N, L ) <= 0.0 )
 		return 0;
 #endif
+	bool sampleShadow = ( i.sampling & 2u ) == 0u;
+#if defined( PBR_DEFERRED_SKIP_UNUSED_SHADOWS )
+	sampleShadow = sampleShadow && spot.attnShadow.z != 1.0;
+#endif
 	float visibility = PBR_LocalVisibility( i.receiverClass == PBR_RECEIVER_MODEL, light, light.slots,
-		i.positionWS, i.shadow.vertexNormalWS, i.shadow.screenPos, ( i.sampling & 2u ) == 0u, true, samples );
+		i.positionWS, i.shadow.vertexNormalWS, i.shadow.screenPos, sampleShadow, true, samples );
 	float shadow = lerp( visibility, 1.0, spot.attnShadow.z );
 	PBRSurface s = i.sBump;
 	float3 diffuse, ggx;
@@ -121,7 +126,11 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 		r.bakedSunVisibility = r.bakedSunDilated = 1.0;
 
 	// The sun: the G-buffer writer traced the normal-map self shadow; the cap is the baked visibility.
+#if defined( PBR_DEFERRED_HLSLI )
+	[branch] if ( i.sunReceiver )
+#else
 	[branch] if ( ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 )
+#endif
 	{
 		const float3 sunL = -cSunTravel.xyz;
 		float3 sunResult = float3( 0.0, 0.0, 0.0 );
@@ -129,9 +138,10 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 		const bool wraps = s.angular != 0 || s.back != 0.0;
 		bool sunReceiver = r.bakedSunDilated != 0.0 && ( wraps || dot( r.vertexNormalWS, sunL ) > 0.0 );
 #if defined( PBR_DEFERRED_HLSLI )
-		// Neither a zero self-shadow term nor a back-facing GGX + Lambert surface
-		// can use visibility. Reject before the depth neighbours and PCSS searches.
-		sunReceiver = sunReceiver && i.receiver.sunNms != 0.0 && ( wraps || dot( s.N, sunL ) > 0.0 );
+		// Outside the radial fade the undilated cap applies, even if an oversized square still holds P.
+		sunReceiver = sunReceiver && i.receiver.sunNms != 0.0 && ( wraps || dot( s.N, sunL ) > 0.0 ) &&
+			( r.bakedSunVisibility != 0.0 || ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0u &&
+				ShadowMap_SunCascadeFade( r.positionWS ) < 1.0 ) );
 #endif
 		[branch] if ( sunReceiver )
 		{
@@ -201,23 +211,29 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 					const float3 L = PBR_LightDirection( axisOuter, offset, distanceSquared );
 					if ( !PBR_LightInCone( axisOuter, L, coneDot ) )
 						continue;
+#if defined( PBR_DEFERRED_HLSLI )
+					const uint slots = g_LightRecords[index].slots;
+					[branch] if ( ( slots & PBR_LIGHT_SLOT_PROJECTED ) == 0u &&
+						s.angular == 0 && s.back == 0.0 && dot( s.N, L ) <= 0.0 )
+						continue;
+#endif
 					PBRLightRecord light;
 					light.originRadius = originRadius;
 					light.axisOuter = axisOuter;
 					light.radianceInner = g_LightRecords[index].radianceInner;
 					light.attenuationExp = g_LightRecords[index].attenuationExp;
 					light.capFade = g_LightRecords[index].capFade;
+#if defined( PBR_DEFERRED_HLSLI )
+					light.slots = slots;
+#else
 					light.slots = g_LightRecords[index].slots;
+#endif
 					[branch] if ( ( light.slots & PBR_LIGHT_SLOT_PROJECTED ) != 0u )
 					{
 						result.lit += PBR_ProjectedRecord( light, i, result.specular, result.shadowSamples );
 						++result.shaded;
 						continue;
 					}
-#if defined( PBR_DEFERRED_HLSLI )
-					if ( s.angular == 0 && s.back == 0.0 && dot( s.N, L ) <= 0.0 )
-						continue;
-#endif
 					const float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot, editorPreview );
 					[branch] if ( PBR_Max3( radiance ) > 0.0 )
 					{
@@ -243,10 +259,12 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 
 	// Environment: the G-buffer's prefiltered radiance times the mask the writer stored; the legacy Phong envmap uses
 	// the mask alone instead of the PBR split-sum response.
-	const float3 response = ( i.receiver.flags & PBR_RECEIVER_ENV_UNIT_RESPONSE ) != 0u ? i.reflectionMask :
-		i.reflectionMask * PBR_EnvBRDF( i.sBump.F0, i.sBump.roughness, i.sBump.NdotV );
-	result.environmentResponse = response;
-	result.lit += i.environment * response;
+	{
+		const float3 response = ( i.receiver.flags & PBR_RECEIVER_ENV_UNIT_RESPONSE ) != 0u ? i.reflectionMask :
+			i.reflectionMask * PBR_EnvBRDF( i.sBump.F0, i.sBump.roughness, i.sBump.NdotV );
+		result.environmentResponse = response;
+		result.lit += i.environment * response;
+	}
 	return result;
 }
 

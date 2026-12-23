@@ -4,7 +4,7 @@
 // same star instead: every output texel walks the three lines through itself, rotated by its own screen x, and adds
 // each source texel whose quad reaches it. gSrc is the eighth-resolution step of the thresholded flare input (one
 // texel per 2x2 output block), gDst the quarter-resolution glare. p0 = glare intensity, p1 = luminance divider.
-// STATIC: "REDUCE" "0..2"
+// STATIC: "REDUCE" "0..3"
 #include "postfx_common.hlsli"
 
 #if REDUCE == 2
@@ -158,6 +158,46 @@ static const float kAngle30 = 0.523599;
 static const float kAngle90 = 1.570796;
 static const float kAngle150 = 2.617994;
 
+float GlareUpperLuminance( float3 bounds )
+{
+	float luma = dot( bounds, 1.0 );
+	return luma + max( 1e-6, luma * 1e-6 );
+}
+
+#if REDUCE == 3
+groupshared uint gGlareBounds[3];
+
+// The first reduction partitions the source into 16x16 disjoint cells. Include the
+// bilinear support of every possible tap for this output group before using the local bound.
+uint2 GlareBoundCell( int2 pixel )
+{
+	uint2 size = uint2( srcWidth, srcHeight );
+	uint2 p = clamp( pixel, 0, int2( size ) - 1 );
+	return ( ( p + 1 ) * 16 - 1 ) / size;
+}
+
+float GlareTileUpperLuminance( uint2 group, uint index, float radius )
+{
+	if ( index < 3 )
+		gGlareBounds[index] = 0;
+	GroupMemoryBarrierWithGroupSync();
+	float2 scale = float2( srcWidth, srcHeight ) / float2( dstWidth, dstHeight );
+	float2 first = ( group * 8 + 0.5 ) * scale, last = first + 7 * scale;
+	uint2 begin = GlareBoundCell( int2( floor( first - radius - 1.0 ) ) );
+	uint2 end = GlareBoundCell( int2( ceil( last + radius + 1.0 ) ) );
+	uint width = end.x - begin.x + 1;
+	float3 bounds = 0;
+	for ( uint i = index; i < width * ( end.y - begin.y + 1 ); i += 64 )
+		bounds = max( bounds, gSrc2.Load( int3( begin + uint2( i % width, i / width ), 0 ) ).rgb );
+	// Max components independently: bilinear taps can straddle two reduction cells.
+	if ( bounds.r > 0 ) InterlockedMax( gGlareBounds[0], asuint( bounds.r ) );
+	if ( bounds.g > 0 ) InterlockedMax( gGlareBounds[1], asuint( bounds.g ) );
+	if ( bounds.b > 0 ) InterlockedMax( gGlareBounds[2], asuint( bounds.b ) );
+	GroupMemoryBarrierWithGroupSync();
+	return GlareUpperLuminance( asfloat( uint3( gGlareBounds[0], gGlareBounds[1], gGlareBounds[2] ) ) );
+}
+#endif
+
 // Stands in for his 64x8 line mask: fades to the tips and darkens the centre, where the quads overlap the bloom.
 float LineMask( float a )
 {
@@ -176,11 +216,12 @@ float3 Glare( float2 uv, float t, float maxLength )
 }
 
 [numthreads( 8, 8, 1 )]
-void main( uint3 id : SV_DispatchThreadID )
+void main( uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex )
 {
+#if REDUCE == 0
 	if ( id.x >= dstWidth || id.y >= dstHeight )
 		return;
-	float2 uv = DstUv( id.xy );
+#endif
 	float2 srcSize = float2( srcWidth, srcHeight );
 
 	// A full-length quad reaches half the screen height from its texel.
@@ -189,28 +230,43 @@ void main( uint3 id : SV_DispatchThreadID )
 	// cannot exceed it, and screenMask <= 1, so no source can reach farther than
 	// this conservative length. Pad only the bound for FP32 sampling/arithmetic
 	// rounding; the retained taps, spacing and accumulation order stay unchanged.
-	float upperLuminance = dot( gSrc2.Load( int3( 0, 0, 0 ) ).rgb, 1.0 );
-	upperLuminance += max( 1e-6, upperLuminance * 1e-6 );
+#if REDUCE == 3
+	float upperLuminance = GlareUpperLuminance( gSrc2.Load( int3( 0, 0, 4 ) ).rgb );
+#else
+	float upperLuminance = GlareUpperLuminance( gSrc2.Load( int3( 0, 0, 0 ) ).rgb );
+#endif
 	float maxHalfLength = saturate( upperLuminance / p1 ) * maxLength + maxLength * 1e-6;
+	int steps = min( (int)ceil( maxLength ), kMaxSteps );
+	float stepLength = maxLength / steps;
+#if REDUCE == 3
+	// A few globally viable steps are cheaper than synchronizing a workgroup to cull them.
+	[branch] if ( upperLuminance > 0.1 && maxHalfLength > 3.0 * stepLength )
+	{
+		upperLuminance = GlareTileUpperLuminance( group.xy, index, maxHalfLength );
+		maxHalfLength = saturate( upperLuminance / p1 ) * maxLength + maxLength * 1e-6;
+	}
+	if ( id.x >= dstWidth || id.y >= dstHeight )
+		return;
+#endif
 	if ( upperLuminance <= 0.1 )
 	{
 		gDst[id.xy] = float4( 0, 0, 0, 1 );
 		return;
 	}
-	int steps = min( (int)ceil( maxLength ), kMaxSteps );
-	float stepLength = maxLength / steps;
+	float2 uv = DstUv( id.xy );
 	// Each quad is two source texels wide and the points are one source texel apart, so every source texel of path
 	// stands for two overlapping quads.
 	float stepWeight = stepLength * 2.0;
 
 	float angleOffset = ( uv.x * 2.0 - 1.0 ) * kAngle30;
 	float3 glare = 0;
+	float3 center = Glare( uv, 0, maxLength ) * stepWeight;
 	[unroll]
 	for ( int quad = 0; quad < 3; ++quad )
 	{
 		float angle = angleOffset + ( quad == 0 ? kAngle90 : quad == 1 ? kAngle30 : kAngle150 );
 		float2 direction = float2( cos( angle ), -sin( angle ) ) / srcSize;
-		glare += Glare( uv, 0, maxLength ) * stepWeight;
+		glare += center;
 		[loop]
 		for ( int i = 1; i <= steps; ++i )
 		{

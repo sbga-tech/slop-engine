@@ -10,6 +10,10 @@
 // distance and T.
 #ifndef PBR_DEFERRED_HLSLI
 #define PBR_DEFERRED_HLSLI
+// The diagnostic keeps its original chart counts for the records the cull offers.
+#if OUTPUT_MODE != 2
+#define PBR_DEFERRED_SKIP_UNUSED_SHADOWS 1
+#endif
 #include "pbr_attributes.hlsli"
 #define PBR_DEBUG_MODE g_SubsurfaceTint.w
 float3 PBRDeferred_PlaneNormal( int2 p, float2 pixelCenter, float depth, float3 relative, float3 vertexNormal );
@@ -57,8 +61,15 @@ float3 PBRDeferred_Relative( float2 pixelCenter, float depth )
 // to another surface.
 float3 PBRDeferred_PlaneNormal( int2 p, float2 pixelCenter, float depth, float3 relative, float3 vertexNormal )
 {
-	const float left = gSceneDepth.Load( int3( p + int2( -1, 0 ), 0 ) ), right = gSceneDepth.Load( int3( p + int2( 1, 0 ), 0 ) );
-	const float up = gSceneDepth.Load( int3( p + int2( 0, -1 ), 0 ) ), down = gSceneDepth.Load( int3( p + int2( 0, 1 ), 0 ) );
+	// Gather about the two diagonal corners. D3D order is BL, BR, TR, TL. Match Load's
+	// out-of-resource zero at the edges, including subviews with nonzero origins.
+	uint width, height;
+	gSceneDepth.GetDimensions( width, height );
+	float2 inverseSize = rcp( float2( width, height ) );
+	float4 lo = gSceneDepth.GatherRed( g_ShadowGatherSampler, float2( p ) * inverseSize );
+	float4 hi = gSceneDepth.GatherRed( g_ShadowGatherSampler, float2( p + 1 ) * inverseSize );
+	float left = p.x > 0 ? lo.x : 0.0, right = p.x + 1 < int( width ) ? hi.z : 0.0;
+	float up = p.y > 0 ? lo.z : 0.0, down = p.y + 1 < int( height ) ? hi.x : 0.0;
 	// Select the two depth samples first, then do two inverse projections rather than four.
 	const bool useLeft = abs( left - depth ) < abs( right - depth );
 	const bool useUp = abs( up - depth ) < abs( down - depth );
@@ -85,34 +96,53 @@ PBRDeferredResult PBR_DeferredLighting( int2 p, float2 pixelCenter )
 		result.transmission = 1.0;
 		return result;
 	}
-	const PBRReceiverAttributes g = PBR_UnpackReceiverAttributes( gReceiver.Load( int3( p, 0 ) ), mask );
+	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;
 
 	const float depth = gSceneDepth.Load( int3( p, 0 ) );
 	const float3 relative = PBRDeferred_Relative( pixelCenter, depth );
 	const float3 P = cDeferredEye.xyz + relative;
-	const float3 N = PBR_UnpackNormal( gNormals.Load( int3( p, 0 ) ) );
-	const float4 spec = gSpecular.Load( int3( p, 0 ) );
-	const float4 albedo = gAlbedo.Load( int3( p, 0 ) );
+	const float viewDepth = dot( P - cEyePosition.xyz, cViewForward.xyz );
+	loop.tile = uint2( max( ( pixelCenter - cShadowViewport.xy ) * ( 1.0 / PBR_LIGHT_TILE_PIXELS ), 0.0 ) );
+	loop.sampling = uint( cDeferredControl.y != 0.0 ) | ( uint( cDeferredControl.z != 0.0 ) << 1u );
 
-	// The surface the G-buffer holds: isotropic, no subsurface, no backlight tint (other materials are lit forward).
+#if OUTPUT_MODE == 2
+	// The counts cover runtime records only.
+	const bool hasSun = false, hasReflection = false;
+#else
+	const bool hasSun = ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 && any( cSunRadiance.rgb != 0.0 );
+	const bool hasReflection = PBR_HasReflection( mask );
+#endif
+	// Keep material fetches independent of depth and the tile list: serializing them behind
+	// two dependent buffer loads is more expensive than reading a lit surface in parallel.
+	const bool direct = hasSun || cShadowView1.z != 0u;
+	const PBRReceiverAttributes g = PBR_UnpackReceiverAttributes( gReceiver.Load( int3( p, 0 ) ), mask );
+
+	loop.sunReceiver = hasSun;
+
+	// Issue material loads with depth. Only a view-uniform branch can skip albedo
+	// without serializing it behind a per-pixel receiver fetch.
+	const float4 spec = gSpecular.Load( int3( p, 0 ) );
+	const float2 normal = gNormals.Load( int3( p, 0 ) );
+	float4 albedo = 0;
+	[branch] if ( direct ) albedo = gAlbedo.Load( int3( p, 0 ) );
 	PBRSurface s = (PBRSurface)0;
-	s.N = N;
+	s.N = PBR_UnpackNormal( normal );
 	s.V = normalize( -relative );
 	s.T = float3( 1.0, 0.0, 0.0 );
 	s.B = float3( 0.0, 1.0, 0.0 );
 	s.F0 = spec.rgb;
+	s.roughness = clamp( spec.a, PBR_MIN_ROUGHNESS, 1.0 );
+	s.NdotV = max( dot( s.N, s.V ), 1e-4 );
 	s.diffuseShare = PBR_UnpackDiffuseShare( albedo.a );
 	s.diffuseColor = albedo.rgb * s.diffuseShare * ( 1.0 - PBR_Max3( s.F0 ) );
-	s.roughness = clamp( spec.a, PBR_MIN_ROUGHNESS, 1.0 );
-	const float alpha = s.roughness * s.roughness;
+	float alpha = s.roughness * s.roughness;
 	s.a2 = alpha * alpha;
-	s.alphaTB = float2( alpha, alpha );
-	s.NdotV = max( dot( N, s.V ), 1e-4 );
-	s.ao = 1.0;
 	s.angular = ( g.flags & PBR_RECEIVER_HALF_LAMBERT ) != 0u ? 1 : 0;
 	s.back = g.back;
-	s.subsurfaceTint = 1.0;
 	s.backlightTint = 1.0;
+	s.subsurfaceTint = 1.0;
+	s.alphaTB = alpha.xx;
+	s.ao = 1.0;
 	// $nodiffusebumplighting: the gather shades the vertex normal. Projected lights and the environment keep the normal
 	// map (the loop takes sBump for both).
 	PBRSurface sBump = s;
@@ -130,7 +160,6 @@ PBRDeferredResult PBR_DeferredLighting( int2 p, float2 pixelCenter )
 	shadow.bakedSunDilated = g.sunDilated;
 	ShadowDither_Begin( pixelCenter, cViewForward.w );
 
-	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;
 	loop.s = s;
 	loop.sBump = sBump;
 	loop.positionWS = P;
@@ -139,18 +168,13 @@ PBRDeferredResult PBR_DeferredLighting( int2 p, float2 pixelCenter )
 	loop.depth = depth;
 	loop.receiver = g;
 	loop.receiverClass = ( g.flags & PBR_RECEIVER_IS_MODEL ) != 0u ? PBR_RECEIVER_MODEL : PBR_RECEIVER_WORLD;
-	loop.noLambert = 0.0;       // a material with $flashlightnolambert is not deferred
-	loop.diffuseExponent = 0.0; // a material with $diffuseexp is not deferred
-	[branch] if ( PBR_HasReflection( mask ) )
+	[branch] if ( hasReflection )
 	{
 		loop.environment = gEnvironment.Load( int3( p, 0 ) ).rgb;
 		loop.reflectionMask = PBR_UnpackReflectionMask( mask );
 	}
-	loop.tile = uint2( max( ( pixelCenter - cShadowViewport.xy ) * ( 1.0 / PBR_LIGHT_TILE_PIXELS ), 0.0 ) );
-	loop.sampling = ( uint( cDeferredControl.y != 0.0 ) ) | ( uint( cDeferredControl.z != 0.0 ) << 1u );
 	const PBRLightLoopResult lit = PBR_LightLoop( loop );
 
-	const float viewDepth = dot( P - cEyePosition.xyz, cViewForward.xyz );
 	const PBRFog fog = PBR_EvaluateFog( PIXELFOGTYPE, viewDepth, cEyePosition.xyz, P, g.flags );
 	const float scale = LINEAR_LIGHT_SCALE * fog.transmission;
 	result.light = lit.lit * scale + fog.colour * ( 1.0 - fog.transmission );
@@ -161,18 +185,26 @@ PBRDeferredResult PBR_DeferredLighting( int2 p, float2 pixelCenter )
 	result.ssrTransmission = fog.transmission;
 	[branch] if ( cDeferredEye.w != 0.0 )
 	{
-		// Classify once while the light loop's response is live. Attenuate only the correction
-		// handed to SSR, not scene lighting or the material's visibility to other rays.
-		float3 response = lit.environmentResponse * fog.transmission;
-		float replace = SSR_ReplacementWeight( sBump.roughness, sBump.NdotV, sBump.F0, response,
-			loop.environment * response * LINEAR_LIGHT_SCALE );
-		// A bright direct highlight can need occlusion even if its environment term is negligible.
-		float direct = smoothstep( 0.003, 0.015, PBR_Max3( result.specular ) );
-		float occlude = PBR_HasReflection( mask ) ? max( replace, direct ) : 0.0;
-		result.ssrTransmission *= replace;
-		result.specular *= occlude;
-		if ( occlude == 0.0 )
+		if ( hasReflection )
+		{
+			// Attenuate only the correction handed to SSR, not lighting or visibility to other rays.
+			const float3 response = lit.environmentResponse * fog.transmission;
+			const float replace = SSR_ReplacementWeight( sBump.roughness, sBump.NdotV, sBump.F0, response,
+				loop.environment * response * LINEAR_LIGHT_SCALE );
+			// A bright direct highlight can need occlusion even if its environment term is negligible.
+			const float directSpecular = smoothstep( 0.003, 0.015, PBR_Max3( result.specular ) );
+			const float occlude = max( replace, directSpecular );
+			result.ssrTransmission *= replace;
+			result.specular *= occlude;
+			if ( occlude == 0.0 )
+				result.specularDistance = 0.0;
+		}
+		else
+		{
+			result.ssrTransmission = 0.0;
+			result.specular = 0.0;
 			result.specularDistance = 0.0;
+		}
 	}
 #endif
 	result.candidates = lit.candidates;

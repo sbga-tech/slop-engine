@@ -3611,6 +3611,21 @@ void CShaderAPIDX12::CopyTextureRegionDX12( ShaderAPITextureHandle_t hSource, Sh
 	if ( !pSrcResource || !pDstResource || pSrcResource == pDstResource )
 		return;
 	const D3D12_RESOURCE_DESC srcDesc = pSrcResource->GetDesc(), dstDesc = pDstResource->GetDesc();
+	// D3D12 permits DSV copies only for complete, matching subresources. Shadow pages have
+	// one D32 plane; do not send a depth rectangle through the colour blitter.
+	if ( ( srcDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL ) &&
+		( dstDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL ) )
+	{
+		if ( pSourceRect || pDestinationRect || srcDesc.Format != DXGI_FORMAT_R32_TYPELESS ||
+			dstDesc.Format != srcDesc.Format || srcDesc.Width != dstDesc.Width || srcDesc.Height != dstDesc.Height ||
+			srcDesc.DepthOrArraySize != 1 || dstDesc.DepthOrArraySize != 1 ||
+			srcDesc.MipLevels != 1 || dstDesc.MipLevels != 1 ||
+			srcDesc.SampleDesc.Count != 1 || dstDesc.SampleDesc.Count != 1 || !pSrcRecord || !pDstRecord ||
+			pSrcRecord->copies != 1 || pDstRecord->copies != 1 )
+			return;
+		CopyTextureToTexture( hSource, hDestination );
+		return;
+	}
 	if ( srcDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || dstDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || srcDesc.DepthOrArraySize != 1 || dstDesc.DepthOrArraySize != 1 || ( pSrcRecord && ( pSrcRecord->flags & TEXTURE_CREATE_DEPTHBUFFER ) ) || ( pDstRecord && ( pDstRecord->flags & TEXTURE_CREATE_DEPTHBUFFER ) ) )
 		return;
 	if ( pSrcRecord && pSrcRecord->gpuDirty && !IsBoundColorTarget( m_RenderTargets, hSource ) )
@@ -3666,6 +3681,11 @@ void CShaderAPIDX12::CopyRenderTargetToTextureEx( ShaderAPITextureHandle_t desti
 
 void CShaderAPIDX12::CopyTextureToRenderTargetEx( int targetID, ShaderAPITextureHandle_t source, Rect_t *sourceRect, Rect_t *destinationRect )
 {
+	if ( targetID == 0 && m_RenderTargets[0] == SHADER_RENDERTARGET_NONE && m_hDepthTarget > 0 )
+	{
+		CopyTextureRegionDX12( source, m_hDepthTarget, sourceRect, destinationRect );
+		return;
+	}
 	if ( targetID >= 0 && targetID < RenderTargetBindingDX12::kMaxColorTargets )
 		CopyTextureRegionDX12( source, m_RenderTargets[targetID], sourceRect, destinationRect );
 }
@@ -3735,7 +3755,16 @@ void CShaderAPIDX12::CopyTextureToTexture( ShaderAPITextureHandle_t source, Shad
 			transition( src, nCopy, nSubresource, D3D12_RESOURCE_STATE_COPY_SOURCE );
 			transition( dst, nCopy, nSubresource, D3D12_RESOURCE_STATE_COPY_DEST );
 		}
-		m_pDevice->CommandList()->CopyResource( dst.resources[nCopy].resource.Get(), src.resources[nCopy].resource.Get() );
+		if ( physicalSubresources == 1 && ( src.flags & TEXTURE_CREATE_DEPTHBUFFER ) )
+		{
+			D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+			from.pResource = src.resources[nCopy].resource.Get();
+			to.pResource = dst.resources[nCopy].resource.Get();
+			from.Type = to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			m_pDevice->CommandList()->CopyTextureRegion( &to, 0, 0, 0, &from, nullptr );
+		}
+		else
+			m_pDevice->CommandList()->CopyResource( dst.resources[nCopy].resource.Get(), src.resources[nCopy].resource.Get() );
 		for ( int nSubresource = 0; nSubresource < physicalSubresources; ++nSubresource )
 			transition( dst, nCopy, nSubresource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE );
 	}

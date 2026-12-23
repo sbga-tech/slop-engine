@@ -79,7 +79,9 @@ BEGIN_VS_SHADER_FLAGS( TerrorPostPrepare, "L4D2 EnginePost render-target prepara
 			DECLARE_DYNAMIC_VERTEX_SHADER( screenspaceeffect_vs51 );
 			SET_DYNAMIC_VERTEX_SHADER( screenspaceeffect_vs51 );
 			DECLARE_DYNAMIC_PIXEL_SHADER( terror_post_prepare_ps51 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLOAT_BACK_BUFFER, nPass == 0 );
+			const ImageFormat format = params[BASETEXTURE]->GetTextureValue()->GetImageFormat();
+			const bool encoded = format == IMAGE_FORMAT_RGBA1010102 || format == IMAGE_FORMAT_RGBA8888;
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLOAT_BACK_BUFFER, nPass == 0 && !encoded );
 			SET_DYNAMIC_PIXEL_SHADER( terror_post_prepare_ps51 );
 		}
 		Draw();

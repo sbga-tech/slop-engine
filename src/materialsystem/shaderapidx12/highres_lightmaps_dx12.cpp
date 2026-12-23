@@ -464,6 +464,64 @@ struct DynamicFace
 	bool queued = false;
 };
 
+// The shader packs the array index into the low two bits of each tile address.
+constexpr int kAtlasGroupCount = 4;
+struct AtlasGroup
+{
+	DXGI_FORMAT format;
+	uint32 width, height, layers;
+};
+using AtlasLayout = CUtlVectorFixedGrowable<AtlasGroup, kAtlasGroupCount>;
+
+// Cropping to the tiles actually used by native materials can give even identically sized v7 pages
+// different extents. Combine the same-format pair that requires the least extra padding each time.
+void FitAtlasGroups( AtlasLayout &layout, std::vector<uint32> &pageGroup, std::vector<uint32> &pageSlice )
+{
+	while ( layout.Count() > kAtlasGroupCount )
+	{
+		uint64 bestBytes = UINT64_MAX;
+		int keep = -1, drop = -1;
+		for ( int i = 0; i < layout.Count(); ++i )
+		{
+			const auto &a = layout[i];
+			for ( int j = i + 1; j < layout.Count(); ++j )
+			{
+				const auto &b = layout[j];
+				if ( a.format != b.format )
+					continue;
+				const uint64 area = uint64( std::max( a.width, b.width ) ) * std::max( a.height, b.height );
+				const uint64 padding = ( area - a.width * a.height ) * a.layers +
+				    ( area - b.width * b.height ) * b.layers;
+				const uint64 bytes = padding * hlight::PagePixelBytes( a.format );
+				if ( bytes < bestBytes )
+				{
+					bestBytes = bytes;
+					keep = i;
+					drop = j;
+				}
+			}
+		}
+		// v7 validates just two formats, so more than four groups always contain a compatible pair.
+		Assert( keep >= 0 && drop > keep );
+		auto &dst = layout[keep];
+		const auto &src = layout[drop];
+		for ( size_t p = 0; p < pageGroup.size(); ++p )
+		{
+			if ( pageGroup[p] == uint32( drop ) )
+			{
+				pageGroup[p] = keep;
+				pageSlice[p] += dst.layers;
+			}
+			else if ( pageGroup[p] == uint32( layout.Count() - 1 ) )
+				pageGroup[p] = drop; // FastRemove moves the last group here.
+		}
+		dst.width = std::max( dst.width, src.width );
+		dst.height = std::max( dst.height, src.height );
+		dst.layers += src.layers;
+		layout.FastRemove( drop );
+	}
+}
+
 struct HlightAtlasResources
 {
 	std::vector<NativePage> pages;
@@ -478,10 +536,10 @@ struct HlightAtlasResources
 	SpecialPage specialPages[2];
 	std::vector<HlightFaceGpuDX12> faces;
 	std::vector<HlightTileGpuDX12> tiles;
-	Texture groups[4];
-	Texture sunGroups[4];
+	Texture groups[kAtlasGroupCount];
+	Texture sunGroups[kAtlasGroupCount];
 	uint32 separateSunRoute = 0;
-	DXGI_FORMAT groupFormats[4] = {};
+	DXGI_FORMAT groupFormats[kAtlasGroupCount] = {};
 	Texture zeroDynamic; // Shared 1x1 exact zero; native pages materialize a companion only when needed.
 	std::vector<uint32> pageGroup, pageSlice;
 	ComPtr<ID3D12Resource> faceBuffer, tileBuffer, failureBuffer;
@@ -2601,87 +2659,74 @@ const char *CHighresLightmapsDX12::Impl::BuildAtlas()
 					page.owners[cell] = f + 1;
 			}
 	}
-	uint32 counts[4] = {}, widths[4] = {}, heights[4] = {}, kinds = 0;
-	auto &formats = s.groupFormats;
-	std::fill( std::begin( formats ), std::end( formats ), DXGI_FORMAT_R16G16B16A16_FLOAT );
-	std::vector<std::array<uint32, 2>> hdrUsed( s.mode->record->pageCount, { { 0, 0 } } );
+	AtlasLayout layout;
 	s.pageGroup.assign( s.mode->record->pageCount, kNoPage );
 	s.pageSlice.resize( s.mode->record->pageCount );
-	for ( uint32 t = 0; t < s.mode->record->tileCount; ++t )
-	{
-		const auto &tile = s.mode->tiles[t];
-		auto &used = hdrUsed[tile.page];
-		// The compact shelf is only needed where the runtime material actually asks for directions.
-		if ( s.mode->pages[tile.page].format == hlight::kR11G11B10Float &&
-		    s.atlas->placements[tile.faceOrdinal].planeCount != 4 )
-			continue;
-		used[0] = std::max( used[0], tile.x + tile.width + 1 );
-		used[1] = std::max( used[1], tile.y + tile.height + 1 );
-	}
-	// v7 pages share one side and at most two formats, so the (format, extent) groups are at most two.
+	// The validated page ranges partition the tile table. Skip unused directional pages entirely.
 	for ( uint32 p = 0; p < s.mode->record->pageCount; ++p )
 	{
-		auto &used = hdrUsed[p];
-		if ( !used[0] )
+		const auto &page = s.mode->pages[p];
+		uint32 width = 0, height = 0;
+		for ( uint32 t = page.firstTile; t < page.firstTile + page.tileCount; ++t )
+		{
+			const auto &tile = s.mode->tiles[t];
+			if ( page.format == hlight::kR11G11B10Float && s.atlas->placements[tile.faceOrdinal].planeCount != 4 )
+				continue;
+			width = std::max( width, tile.x + tile.width + 1 );
+			height = std::max( height, tile.y + tile.height + 1 );
+		}
+		if ( !width )
 			continue;
-		used[0] = PowerOfTwoExtent( used[0] );
-		used[1] = PowerOfTwoExtent( used[1] );
-		const DXGI_FORMAT format = DXGI_FORMAT( s.mode->pages[p].format );
-		uint32 group = 0;
-		while ( group < kinds && ( formats[group] != format || widths[group] != used[0] || heights[group] != used[1] ) )
-			++group;
-		if ( group == kinds )
+		width = PowerOfTwoExtent( width );
+		height = PowerOfTwoExtent( height );
+		const DXGI_FORMAT format = DXGI_FORMAT( page.format );
+		int group = 0;
+		for ( ; group < layout.Count(); ++group )
 		{
-			if ( kinds == 4 )
-			{
-				return "Highres lightmaps: invalid atlas page group";
-			}
-			formats[group] = format;
-			widths[group] = used[0];
-			heights[group] = used[1];
-			++kinds;
+			const auto &g = layout[group];
+			if ( g.format == format && g.width == width && g.height == height )
+				break;
 		}
+		if ( group == layout.Count() )
+			layout.AddToTail( AtlasGroup{ format, width, height, 0 } );
 		s.pageGroup[p] = group;
-		s.pageSlice[p] = counts[group]++;
-		if ( counts[group] > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION )
-		{
-			return "Highres lightmaps: invalid atlas page group";
-		}
+		s.pageSlice[p] = layout[group].layers++;
 	}
+	FitAtlasGroups( layout, s.pageGroup, s.pageSlice );
+	auto &formats = s.groupFormats;
+	std::fill( std::begin( formats ), std::end( formats ), DXGI_FORMAT_R16G16B16A16_FLOAT );
 	const bool compactAtlas = s.device->PerformanceTier() == SHADERAPIDX12_ADAPTER_TIER_LOW &&
 	    !CommandLine()->FindParm( "-dx12novramfit" ) && !CommandLine()->FindParm( "-dx12vramfullatlas" ) &&
 	    SupportsAtlasSampling( d3d, DXGI_FORMAT_R11G11B10_FLOAT ) &&
 	    SupportsAtlasSampling( d3d, DXGI_FORMAT_R8_UNORM );
 	int64 atlasBytesSaved = 0;
-	uint32 widthLog[4] = {}, heightLog[4] = {};
-	for ( uint32 g = 0; g < 4; ++g )
-		if ( counts[g] )
+	uint32 widthLog[kAtlasGroupCount] = {}, heightLog[kAtlasGroupCount] = {};
+	for ( int g = 0; g < layout.Count(); ++g )
+	{
+		const auto &group = layout[g];
+		formats[g] = group.format;
+		if ( compactAtlas && formats[g] == DXGI_FORMAT_R16G16B16A16_FLOAT )
 		{
-			if ( compactAtlas && formats[g] == DXGI_FORMAT_R16G16B16A16_FLOAT )
-			{
-				if ( !MakeTexture( d3d, s.sunGroups[g], widths[g], heights[g], counts[g], DXGI_FORMAT_R8_UNORM ) )
-				{
-					return "Highres lightmaps: sun atlas residency failed";
-				}
-				formats[g] = DXGI_FORMAT_R11G11B10_FLOAT;
-				s.separateSunRoute |= 16u << g;
-			}
-			if ( !MakeTexture( d3d, s.groups[g], widths[g], heights[g], counts[g], formats[g] ) )
-			{
-				return "Highres lightmaps: HDR atlas residency failed";
-			}
-			if ( s.sunGroups[g].resource )
-			{
-				D3D12_RESOURCE_DESC original = s.groups[g].resource->GetDesc();
-				original.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-				atlasBytesSaved += int64( d3d->GetResourceAllocationInfo( 0, 1, &original ).SizeInBytes );
-				atlasBytesSaved -= int64( CommittedBytes( d3d, s.groups[g].resource.Get() ) + CommittedBytes( d3d, s.sunGroups[g].resource.Get() ) );
-			}
-			widthLog[g] = ExtentLog2( widths[g] );
-			heightLog[g] = ExtentLog2( heights[g] );
-			const size_t rowPitch = ( size_t( widths[g] ) * hlight::PagePixelBytes( formats[g] ) + 255 ) & ~size_t( 255 );
-			scratchBytes = std::max( scratchBytes, rowPitch * 128 + 512 );
+			if ( !MakeTexture( d3d, s.sunGroups[g], group.width, group.height, group.layers, DXGI_FORMAT_R8_UNORM ) )
+				return "Highres lightmaps: sun atlas residency failed";
+			formats[g] = DXGI_FORMAT_R11G11B10_FLOAT;
+			s.separateSunRoute |= 16u << g;
 		}
+		if ( !MakeTexture( d3d, s.groups[g], group.width, group.height, group.layers, formats[g] ) )
+			return "Highres lightmaps: HDR atlas residency failed";
+		if ( s.sunGroups[g].resource )
+		{
+			D3D12_RESOURCE_DESC original = s.groups[g].resource->GetDesc();
+			original.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+			atlasBytesSaved += int64( d3d->GetResourceAllocationInfo( 0, 1, &original ).SizeInBytes );
+			atlasBytesSaved -= int64( CommittedBytes( d3d, s.groups[g].resource.Get() ) +
+			    CommittedBytes( d3d, s.sunGroups[g].resource.Get() ) );
+		}
+		widthLog[g] = ExtentLog2( group.width );
+		heightLog[g] = ExtentLog2( group.height );
+		const size_t rowPitch = ( size_t( group.width ) * hlight::PagePixelBytes( formats[g] ) + 255 ) & ~size_t( 255 );
+		scratchBytes = std::max( scratchBytes, rowPitch * 128 + 512 );
+	}
 	if ( s.separateSunRoute )
 		Msg( "Highres lightmaps: compact color + sun atlas, %.2f MiB saved\n", atlasBytesSaved / 1048576.0 );
 	s.tiles.resize( s.mode->record->tileCount );

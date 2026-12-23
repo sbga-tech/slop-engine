@@ -152,6 +152,8 @@ public:
 		GRADE_VOMIT_COLOR1,
 		GRADE_VOMIT_COLOR2,
 		GRADE_VOMIT_REFRACT,
+		GRADE_FB_TEXTURE,
+		GRADE_DX12_RCAS,
 		GRADE_VAR_COUNT
 	};
 
@@ -186,6 +188,12 @@ public:
 	virtual bool Init() OVERRIDE
 	{
 		GetEnginePost();
+		const char *pShaderDLL = g_pMaterialSystemHardwareConfig->GetShaderDLLName();
+		if ( pShaderDLL && !V_stricmp( pShaderDLL, "stdshader_dx12" ) )
+		{
+			GetGradeVar( GRADE_FB_TEXTURE );
+			GetGradeVar( GRADE_DX12_RCAS );
+		}
 		m_Luminance.Init( "dev/lumcompare", TEXTURE_GROUP_OTHER );
 		m_Stencil.Init( "dev/no_pixel_write", TEXTURE_GROUP_OTHER );
 		for ( int i = 0; i < 3; ++i )
@@ -200,7 +208,7 @@ public:
 		static const char *const names[GRADE_VAR_COUNT] = {
 			"$allowlocalcontrast", "$localcontrastenable", "$allownoise", "$noiseenable",
 			"$allowvignette", "$vignetteenable", "$noisetexture", "$internal_vignettetexture",
-			"$bloomenable", "$vomitcolor1", "$vomitcolor2", "$vomitrefractscale" };
+			"$bloomenable", "$vomitcolor1", "$vomitcolor2", "$vomitrefractscale", "$fbtexture", "$dx12rcas" };
 		// A material reload replaces the variables even while m_Engine stays valid.
 		IMaterialVar *pVar = m_Engine->FindVarFast( names[var], &m_nGradeVarTokens[var] );
 		return pVar && pVar->IsDefined() ? pVar : NULL;
@@ -2024,7 +2032,7 @@ static bool Terror_HasVomitScreenSpaceParticles()
 
 // L4D2's EnginePost preparation: full frame to the quarter buffer, X blur, then Y blur that also clears RGB to the
 // particle canvas colour. The alpha of the last pass is the local luminance base the material contrasts against.
-static void Terror_PrepareEnginePost( IMatRenderContext *pRenderContext )
+static void Terror_PrepareEnginePost( IMatRenderContext *pRenderContext, ITexture *pGradeSource )
 {
 	ITexture *pFull = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	ITexture *pSmall0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
@@ -2036,8 +2044,18 @@ static void Terror_PrepareEnginePost( IMatRenderContext *pRenderContext )
 
 	pRenderContext->PushRenderTargetAndViewport();
 	SetRenderTargetAndViewPort( pSmall0 );
-	pRenderContext->DrawScreenSpaceRectangle( g_TerrorPostMaterials.GetPrepare( 0 ), 0, 0, nQuarterWidth, nQuarterHeight,
+	IMaterial *pDown = g_TerrorPostMaterials.GetPrepare( 0 );
+	IMaterialVar *pSource = NULL;
+	if ( pGradeSource )
+	{
+		static unsigned int token = 0;
+		pSource = pDown->FindVarFast( "$basetexture", &token );
+		pSource->SetTextureValue( pGradeSource );
+	}
+	pRenderContext->DrawScreenSpaceRectangle( pDown, 0, 0, nQuarterWidth, nQuarterHeight,
 		0, 0, nWidth - 2, nHeight - 2, nWidth, nHeight );
+	if ( pSource )
+		pSource->SetTextureValue( pFull );
 	SetRenderTargetAndViewPort( pSmall1 );
 	pRenderContext->DrawScreenSpaceRectangle( g_TerrorPostMaterials.GetPrepare( 1 ), 0, 0, nQuarterWidth, nQuarterHeight,
 		0, 0, nQuarterWidth - 1, nQuarterHeight - 1, nQuarterWidth, nQuarterHeight );
@@ -2045,6 +2063,20 @@ static void Terror_PrepareEnginePost( IMatRenderContext *pRenderContext )
 	pRenderContext->DrawScreenSpaceRectangle( g_TerrorPostMaterials.GetPrepare( 2 ), 0, 0, nQuarterWidth, nQuarterHeight,
 		0, 0, nQuarterWidth - 1, nQuarterHeight - 1, nQuarterWidth, nQuarterHeight );
 	pRenderContext->PopRenderTargetAndViewport();
+}
+
+static void Terror_GetGradeContrast( float *pContrast, int nSlot )
+{
+	static ConVarRef contrastScale( "mat_local_contrast_scale_override" );
+	static ConVarRef edgeScale( "mat_local_contrast_edge_scale_override" );
+	static ConVarRef vignetteStart( "mat_local_contrast_vignette_start_override" );
+	static ConVarRef vignetteEnd( "mat_local_contrast_vignette_end_override" );
+	const float flCenter = contrastScale.GetFloat(), flEdge = edgeScale.GetFloat();
+	const float flStart = vignetteStart.GetFloat(), flEnd = vignetteEnd.GetFloat();
+	pContrast[0] = flCenter == 0.f ? s_flLocalContrastStrength[nSlot] : flCenter;
+	pContrast[1] = flEdge >= -1.f ? flEdge : s_flLocalContrastEdgeStrength[nSlot];
+	pContrast[2] = flStart >= 0.f ? flStart : s_flVignetteStart[nSlot];
+	pContrast[3] = flEnd >= 0.f ? flEnd : s_flVignetteEnd[nSlot];
 }
 
 // The grade the DX12 composite can fuse into its own output. Only a full-viewport, non-HDR composite qualifies; any
@@ -2058,10 +2090,6 @@ static bool Terror_GetCompactGrade( PostGradeDX12_t &grade, int nHeight )
 	if ( !pPost || pPost->IsErrorMaterial() || V_stricmp( pPost->GetShaderName(), "TerrorEnginePost" ) )
 		return false;
 
-	static ConVarRef contrastScale( "mat_local_contrast_scale_override" );
-	static ConVarRef edgeScale( "mat_local_contrast_edge_scale_override" );
-	static ConVarRef vignetteStart( "mat_local_contrast_vignette_start_override" );
-	static ConVarRef vignetteEnd( "mat_local_contrast_vignette_end_override" );
 	static ConVarRef grainScale( "mat_grain_scale_override" );
 	IMaterialVar *pAllowLocalContrast = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_ALLOW_LOCAL_CONTRAST );
 	IMaterialVar *pLocalContrastEnable = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_LOCAL_CONTRAST_ENABLE );
@@ -2074,10 +2102,9 @@ static bool Terror_GetCompactGrade( PostGradeDX12_t &grade, int nHeight )
 		return false;
 
 	const bool bLocalContrast = pAllowLocalContrast->GetIntValue() && pLocalContrastEnable->GetIntValue();
-	grade.contrast[0] = bLocalContrast ? ( contrastScale.GetFloat() == 0.f ? s_flLocalContrastStrength[nSlot] : contrastScale.GetFloat() ) : 0.f;
-	grade.contrast[1] = bLocalContrast ? ( edgeScale.GetFloat() < -1.f ? s_flLocalContrastEdgeStrength[nSlot] : edgeScale.GetFloat() ) : 0.f;
-	grade.contrast[2] = bLocalContrast ? ( vignetteStart.GetFloat() < 0.f ? s_flVignetteStart[nSlot] : vignetteStart.GetFloat() ) : 0.f;
-	grade.contrast[3] = bLocalContrast ? ( vignetteEnd.GetFloat() < 0.f ? s_flVignetteEnd[nSlot] : vignetteEnd.GetFloat() ) : 1.f;
+	grade.contrast[3] = 1.f;
+	if ( bLocalContrast )
+		Terror_GetGradeContrast( grade.contrast, nSlot );
 	if ( bLocalContrast && ( !mat_local_contrast_enable.GetBool() || grade.contrast[3] <= grade.contrast[2] ) )
 		return false;
 
@@ -2136,12 +2163,52 @@ static bool Terror_GetCompactGrade( PostGradeDX12_t &grade, int nHeight )
 // Render-side: don't route the final composite into the grade input until the first-frame guard has run.
 static bool s_bFirstEngineGrade = !IsX360();
 
+struct TerrorSharpenGrade_t
+{
+	PostSharpenDX12_t input;
+	IMaterialVar *pFramebuffer = NULL;
+	IMaterialVar *pRcas = NULL;
+};
+
+static bool Terror_GetSharpenGrade( TerrorSharpenGrade_t &grade, int w, int h, ITexture *pFrameCopy )
+{
+	static ConVarRef fuse( "mat_postfx_fuse" );
+	// The grade's quarter-buffer UV transform must map to the same full-sized pixel centers as RCAS.
+	if ( w <= 4 || h <= 4 || w % 4 || h % 4 || Terror_HasVomitScreenSpaceParticles() )
+		return false;
+	IMaterial *pPost = g_TerrorPostMaterials.GetEnginePost();
+	if ( !pPost || pPost->IsErrorMaterial() || V_stricmp( pPost->GetShaderName(), "TerrorEnginePost" ) )
+		return false;
+
+	IMaterialVar *pAllowContrast = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_ALLOW_LOCAL_CONTRAST );
+	IMaterialVar *pEnableContrast = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_LOCAL_CONTRAST_ENABLE );
+	if ( !pAllowContrast || !pEnableContrast )
+		return false;
+	grade.input.allowFusion = fuse.GetBool();
+	if ( pAllowContrast->GetIntValue() && pEnableContrast->GetIntValue() )
+	{
+		// Active contrast (or its blurred vignette) needs a neighborhood of already sharpened pixels.
+		const int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
+		float contrast[4];
+		Terror_GetGradeContrast( contrast, nSlot );
+		if ( contrast[0] != 0.f || contrast[1] != 0.f || !( contrast[3] > contrast[2] ) ||
+			s_flVignetteBlurStrength[nSlot] > 0.f )
+			grade.input.allowFusion = false;
+	}
+	grade.pFramebuffer = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_FB_TEXTURE );
+	grade.pRcas = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_DX12_RCAS );
+	return grade.pFramebuffer && grade.pFramebuffer->IsTexture() && grade.pRcas &&
+		grade.pFramebuffer->GetTextureValue() == pFrameCopy;
+}
+
 // The material path used whenever the composite cannot fuse the grade: the same L4D2 effects over the post stack's
 // result, or the whole engine post under -dx9 and mat_postfx_dx12 0.
 static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, int y, int w, int h,
-	bool bPostVGui, float flBloomScale, bool bEngineBloom )
+	bool bPostVGui, float flBloomScale, bool bEngineBloom, const TerrorSharpenGrade_t &sharpen )
 {
-	PIXEVENT( pRenderContext, "Terror engine post" );
+	const bool bPrivateInput = sharpen.input.pSource != NULL;
+	const bool bFusedSharpen = bPrivateInput && sharpen.input.params[3] > 0.f;
+	PIXEVENT( pRenderContext, bFusedSharpen ? "Terror engine post + RCAS" : "Terror engine post" );
 
 	const bool bColorCorrection = !bPostVGui && g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
 		mat_colorcorrection.GetInt();
@@ -2154,14 +2221,14 @@ static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, i
 	const bool bLocalContrast = pLocalContrast && pLocalContrast->GetIntValue() != 0 && mat_local_contrast_enable.GetBool();
 	const bool bVomit = Terror_HasVomitScreenSpaceParticles();
 
-	if ( !s_bScreenEffectTextureIsUpdated )
+	if ( !bPrivateInput && !s_bScreenEffectTextureIsUpdated )
 	{
 		UpdateScreenEffectTexture( 0, x, y, w, h, false );
 		s_bScreenEffectTextureIsUpdated = true;
 	}
-	if ( bLocalContrast || bVomit )
+	if ( !bFusedSharpen && ( bLocalContrast || bVomit ) )
 	{
-		Terror_PrepareEnginePost( pRenderContext );
+		Terror_PrepareEnginePost( pRenderContext, sharpen.input.pSource );
 		if ( bVomit )
 		{
 			RenderVomitScreenSpaceParticles( pRenderContext, x, y, w, h );
@@ -2181,10 +2248,22 @@ static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, i
 	{
 		CEnginePostMaterialProxy::SetupEnginePostMaterial( fullViewportBloomUVs, fullViewportFBUVs, destTexSize,
 			false, false, bColorCorrection, 0.0f, flBloomScale );
+		ITexture *pRestore = NULL;
+		if ( bPrivateInput )
+		{
+			pRestore = sharpen.pFramebuffer->GetTextureValue();
+			sharpen.pFramebuffer->SetTextureValue( sharpen.input.pSource );
+			sharpen.pRcas->SetVecValue( sharpen.input.params, 4 );
+		}
 		pRenderContext->DrawScreenSpaceRectangle( pPost, 0, 0, w, h,
 			fullViewportBloomUVs[0], fullViewportBloomUVs[1], fullViewportBloomUVs[2], fullViewportBloomUVs[3],
 			pSmall->GetActualWidth(), pSmall->GetActualHeight(),
 			GetClientWorldEntity()->GetClientRenderable(), mat_postprocess_x.GetInt(), mat_postprocess_y.GetInt() );
+		if ( bPrivateInput )
+		{
+			sharpen.pRcas->SetVecValue( 0.f, 0.f, 0.f, 0.f );
+			sharpen.pFramebuffer->SetTextureValue( pRestore );
+		}
 	}
 	s_bFirstEngineGrade = false;
 }
@@ -2272,6 +2351,7 @@ static void RenderEnginePostProcessing( int x, int y, int w, int h, bool bFlashl
 	PostGradeDX12_t grade = {};
 	const bool bFuseGrade = bPostProcessDX12 && PostProcessDX12_CanFuseGrade( x, y, w, h, flBloomScale ) &&
 		Terror_GetCompactGrade( grade, h );
+	TerrorSharpenGrade_t sharpen;
 	if ( bPostProcessDX12 )
 	{
 		const CViewSetup *pPostView = view ? view->GetViewSetup() : NULL;
@@ -2280,15 +2360,18 @@ static void RenderEnginePostProcessing( int x, int y, int w, int h, bool bFlashl
 		// The composite applies L4D2's colour correction only when it also fuses the grade.
 		const bool bColorCorrection = bFuseGrade && g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
 			mat_colorcorrection.GetInt();
+		const bool bDirectGrade = !bFuseGrade && !s_bFirstEngineGrade;
+		ITexture *pFrameCopy = GetFullFrameFrameBufferTexture( 0 );
+		const bool bCanBindGrade = bDirectGrade && Terror_GetSharpenGrade( sharpen, w, h, pFrameCopy );
 		pRenderContext->SetRenderTarget( NULL );
 		s_bScreenEffectTextureIsUpdated = PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale,
 			bColorCorrection, flPostFov, flPostAspect, pUpscaled, bFuseGrade ? &grade : NULL,
-			GetFullFrameFrameBufferTexture( 0 ), s_bScreenEffectTextureIsUpdated, !bFuseGrade && !s_bFirstEngineGrade );
+			pFrameCopy, s_bScreenEffectTextureIsUpdated, bDirectGrade, bCanBindGrade ? &sharpen.input : NULL );
 	}
 	if ( !bFuseGrade )
 	{
 		Terror_RenderEnginePost( pRenderContext, x, y, w, h, bPostVGui,
-			bPostProcessDX12 ? 0.0f : flBloomScale, !bPostProcessDX12 );
+			bPostProcessDX12 ? 0.0f : flBloomScale, !bPostProcessDX12, sharpen );
 	}
 
 	GetCurrentTonemappingSystem()->DisplayHistogram();

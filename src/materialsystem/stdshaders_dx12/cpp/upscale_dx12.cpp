@@ -10,6 +10,7 @@ using namespace UpscaleMaterialsDX12;
 BEGIN_VS_SHADER_FLAGS( DX12_Upscale, "DX12 temporal reconstruction passes", SHADER_NOT_EDITABLE )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "Upscaler pass" )
+		SHADER_PARAM( SMAAFUSED, SHADER_PARAM_TYPE_INTEGER, "0", "Fuse native SMAA neighborhood and temporal resolve" )
 		SHADER_PARAM( INPUT0, SHADER_PARAM_TYPE_TEXTURE, "", "First source" )
 		SHADER_PARAM( INPUT1, SHADER_PARAM_TYPE_TEXTURE, "", "Second source" )
 		SHADER_PARAM( INPUT2, SHADER_PARAM_TYPE_TEXTURE, "", "Third source" )
@@ -34,6 +35,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_Upscale, "DX12 temporal reconstruction passes", SHAD
 		const int pass = params[PASS]->GetIntValue();
 		Assert( pass >= 0 && pass < Count );
 		const auto &layout = kLayouts[pass];
+		const bool fused = pass == SmaaTemporal && params[SMAAFUSED]->GetIntValue() != 0;
 		SHADOW_STATE
 		{
 			GetShaderShadowDX12( pShaderShadow )->SetComputeShader( layout.logical );
@@ -44,7 +46,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_Upscale, "DX12 temporal reconstruction passes", SHAD
 			const int src[] = { INPUT0, INPUT1, INPUT2, INPUT3, INPUT4 };
 			const int dst[] = { OUTPUT0, OUTPUT1, OUTPUT2, OUTPUT3 };
 			const int regs[] = { C0, C1, C2, C3 };
-			for ( int i = 0; i < layout.inputs; ++i )
+			for ( int i = 0; i < layout.inputs + fused; ++i )
 			{
 				TextureViewDX12 view;
 				if ( ( pass == Depth && i == 0 ) || ( pass == NrBlur && i == 2 ) || ( pass == RrGuides && i == 4 ) )
@@ -57,7 +59,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_Upscale, "DX12 temporal reconstruction passes", SHAD
 				view.srgb = pass == RrGuides && i == 0;
 				api->BindComputeTexture( i, false, params[src[i]]->GetTextureValue(), view );
 			}
-			for ( int i = 0; i < layout.outputs; ++i )
+			for ( int i = 0; i < layout.outputs + fused; ++i )
 				api->BindComputeTexture( i, true, params[dst[i]]->GetTextureValue() );
 			float constants[4][4];
 			for ( int i = 0; i < layout.constants; ++i )
@@ -70,7 +72,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_Upscale, "DX12 temporal reconstruction passes", SHAD
 				if ( hasTrace )
 					api->BindComputeSceneTexture( 5, rawDelta );
 			}
-			api->SetComputeShaderIndex( 0 );
+			api->SetComputeShaderIndex( fused );
 			api->SetComputeShaderConstants( constants, uint32( layout.constants * sizeof( constants[0] ) ) );
 		}
 		Draw();

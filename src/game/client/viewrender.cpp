@@ -11,10 +11,13 @@
 #include "ivieweffects.h"
 #include "iinput.h"
 #include "model_types.h"
+#include "cdll_client_int.h"
 #include "clientsideeffects.h"
+#include "c_physicsprop.h"
 #include "particlemgr.h"
 #include "viewrender.h"
 #include "motionvectors_dx12.h"
+#include "../../engine/ishadowocclusion.h"
 #include "shaderapi/iprobedebug_dx12.h"
 #include "tier1/callqueue.h"
 #include "upscaler_dx12.h"
@@ -39,7 +42,6 @@
 #include "detailobjectsystem.h"
 #include "tier0/vprof.h"
 #include "tier1/mempool.h"
-#include "tier1/utlhashtable.h"
 #include "vstdlib/jobthread.h"
 #include "datacache/imdlcache.h"
 #include "engine/ienginetrace.h"
@@ -4916,18 +4918,19 @@ static void DrawClippedDepthBox( IClientRenderable *pEnt, float *pClipPlane )
 //-----------------------------------------------------------------------------
 // Unified bit of draw code for opaque and translucent renderables
 //-----------------------------------------------------------------------------
-static inline void DrawRenderable( IClientRenderable *pEnt, int flags, const RenderableInstance_t &instance )
+static inline int DrawRenderable( IClientRenderable *pEnt, int flags, const RenderableInstance_t &instance )
 {
 	Assert( view->GetCurrentlyDrawingEntity() == NULL );
 	view->SetCurrentlyDrawingEntity( pEnt->GetIClientUnknown()->GetBaseEntity() );
-	pEnt->DrawModel( flags, instance );
+	const int drawn = pEnt->DrawModel( flags, instance );
 	view->SetCurrentlyDrawingEntity( NULL );
+	return drawn;
 }
 
 //-----------------------------------------------------------------------------
 // Draws all opaque renderables in leaves that were rendered
 //-----------------------------------------------------------------------------
-static inline void DrawOpaqueRenderable( IClientRenderable *pEnt, bool bTwoPass, bool bShadowDepth )
+static inline int DrawOpaqueRenderable( IClientRenderable *pEnt, bool bTwoPass, bool bShadowDepth )
 {
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
@@ -4956,7 +4959,7 @@ static inline void DrawOpaqueRenderable( IClientRenderable *pEnt, bool bTwoPass,
 	
 	RenderableInstance_t instance;
 	instance.m_nAlpha = 255;
-	DrawRenderable( pEnt, flags, instance );
+	return DrawRenderable( pEnt, flags, instance );
 }
 
 //-------------------------------------
@@ -6206,13 +6209,39 @@ bool CShadowMapRopeFootprint::CopyConservative( int &x0, int &y0, int &x1, int &
 	return true;
 }
 
+void ShadowMapDepthMask_t::Include( int size, int left, int top, int right, int bottom )
+{
+	if ( left >= right || top >= bottom ) return;
+	Assert( size % kSide == 0 );
+	const int cell = size / kSide;
+	const int first = left / cell, end = ( right - 1 ) / cell + 1;
+	const uint16 span = uint16( ( 1u << end ) - ( 1u << first ) );
+	const int last = ( bottom - 1 ) / cell;
+	for ( int row = top / cell; row <= last; ++row )
+		rows[row] |= span;
+}
+
+void ShadowMapDepthFootprint_t::Include( const ShadowMapDepthFootprint_t &projected )
+{
+	if ( projected.full )
+	{
+		SetFull( projected.reasons );
+		return;
+	}
+	x0 = MIN( x0, projected.x0 ); x1 = MAX( x1, projected.x1 );
+	y0 = MIN( y0, projected.y0 ); y1 = MAX( y1, projected.y1 );
+	if ( mask ) mask->Include( size, projected.x0, projected.y0, projected.x1, projected.y1 );
+}
+
 void ShadowMapDepthFootprint_t::Reset( const float *clip, int chartSize )
 {
 	matrix = clip; size = chartSize; x0 = y0 = size; x1 = y1 = 0; full = false; reasons = 0;
+	mask = nullptr;
 }
 void ShadowMapDepthFootprint_t::SetFull( uint32 reason )
 {
 	full = true; reasons |= reason; x0 = y0 = 0; x1 = y1 = size;
+	if ( mask ) memset( mask->rows, 0xff, sizeof( mask->rows ) );
 }
 static bool FootprintHomogeneous( const float *matrix, const Vector &point, float out[4] )
 {
@@ -6262,10 +6291,19 @@ void ShadowMapDepthFootprint_t::AddPoint( const Vector &point )
 	// A lone vertex has no edge to clip. Callers with connectivity use AddTriangle/AddBounds.
 	if ( c[3] <= 0 ) { SetFull( SHADOWMAP_FOOTPRINT_W_NONPOSITIVE ); return; }
 	IncludeClipPoint( *this, c[0], c[1], c[3] );
+	if ( mask ) mask->Include( size, x0, y0, x1, y1 );
 }
 void ShadowMapDepthFootprint_t::AddBounds( const Vector &mins, const Vector &maxs )
 {
 	if ( full ) return;
+	if ( mask )
+	{
+		ShadowMapDepthFootprint_t projected;
+		projected.Reset( matrix, size );
+		projected.AddBounds( mins, maxs );
+		Include( projected );
+		return;
+	}
 	if ( !mins.IsValid() || !maxs.IsValid() ) { SetFull( SHADOWMAP_FOOTPRINT_NONFINITE ); return; }
 	if ( mins.x > maxs.x || mins.y > maxs.y || mins.z > maxs.z ) { SetFull( SHADOWMAP_FOOTPRINT_INVALID_BOUNDS ); return; }
 	float corner[8][4];
@@ -6313,6 +6351,14 @@ void ShadowMapDepthFootprint_t::AddBounds( const Vector &mins, const Vector &max
 void ShadowMapDepthFootprint_t::AddTriangle( const Vector &a, const Vector &b, const Vector &c )
 {
 	if ( full ) return;
+	if ( mask )
+	{
+		ShadowMapDepthFootprint_t projected;
+		projected.Reset( matrix, size );
+		projected.AddTriangle( a, b, c );
+		Include( projected );
+		return;
+	}
 	float ca[4], cb[4], cc[4];
 	if ( !FootprintHomogeneous( matrix, a, ca ) || !FootprintHomogeneous( matrix, b, cb ) || !FootprintHomogeneous( matrix, c, cc ) )
 	{
@@ -6329,36 +6375,301 @@ void ShadowMapDepthFootprint_t::AddQuad( const Vector v[4] )
 	AddTriangle( v[0], v[2], v[3] );
 }
 
-// Replay only when this renderable's capture completed in this frame and depth-view kind.
-// A pending or incomplete capture leaves the engine draw intact in subsequent charts.
+static ConVar r_shadowmap_moc( "r_shadowmap_moc", "1", FCVAR_NONE,
+	"Cull immutable props against the current local or sun chart's opaque world depth" );
+
+static ConVar r_shadowmap_cpu_batch( "r_shadowmap_cpu_batch", "1", FCVAR_NONE,
+	"Batch certified rigid studio casters on the client and reuse their root poses across shadow views" );
 static ConVar r_shadowmap_caster_reuse( "r_shadowmap_caster_reuse", "1", FCVAR_NONE,
-	"Reuse moving shadows within a frame" );
-struct ShadowCasterReuse_t : CUtlHashtable<uint64>
+	"Replay completed rigid caster captures when client batching is off" );
+
+struct ShadowStudioPose_t
 {
-	void BeginFrame( int nextFrame )
+	int frame = -1;
+	uint32 serial;
+	uint64 revision, registration;
+	const model_t *model;
+	studiohwdata_t *hardware;
+	Vector origin;
+	QAngle angles;
+	int finestLOD;
+	matrix3x4a_t root;
+
+	// The legacy path only replays a completed capture of the same LOD, body, skin and opaque material state.
+	uint64 replayKey;
+	IMaterial *replayMaterial;
+	int replayLOD, replayBody, replaySkin;
+	bool replayTwoSided, replayNoDraw;
+};
+
+// Client view producer only. Cache collisions redo preparation; no slot owns or extends an entity/model lifetime.
+class CShadowStudioPoseCache
+{
+public:
+	void Invalidate()
 	{
-		if ( frame != nextFrame )
+		for ( auto &pose : m_Poses ) pose.frame = -1;
+	}
+
+	ShadowStudioPose_t &Get( const C_BaseEntity &entity, const model_t *model, studiohwdata_t *hardware,
+		const Vector &origin, const QAngle &angles )
+	{
+		const uint32 serial = entity.GetRefEHandle().ToInt();
+		ShadowStudioPose_t &pose = m_Poses[serial & ( kPoseSlots - 1 )];
+		const uint64 revision = entity.GetShadowDepthRevision();
+		const uint64 registration = entity.GetShadowDepthRegistrationRevision();
+		const int frame = gpGlobals->framecount;
+		if ( pose.frame != frame || pose.serial != serial || pose.model != model || pose.hardware != hardware ||
+			pose.revision != revision || pose.registration != registration || pose.origin != origin || pose.angles != angles )
 		{
-			frame = nextFrame;
-			RemoveAll();
-			// The first insertion into an empty table would otherwise shrink it.
-			m_nMinSize = MAX( m_nMinSize, m_table.Count() );
+			pose.frame = frame;
+			pose.serial = serial;
+			pose.model = model;
+			pose.hardware = hardware;
+			pose.origin = origin;
+			pose.angles = angles;
+			pose.revision = revision;
+			pose.registration = registration;
+			pose.finestLOD = MAX_NUM_LODS;
+			pose.replayKey = 0;
+		}
+		return pose;
+	}
+
+	uint64 NextReplayKey() { return ++m_LastReplayKey; }
+
+private:
+	static constexpr int kPoseSlots = 2048;
+	ShadowStudioPose_t m_Poses[kPoseSlots];
+	uint64 m_LastReplayKey = 0;
+};
+
+class CShadowStudioDrawRun
+{
+public:
+	CShadowStudioDrawRun( const ShadowMapDepthScene_t &scene, IMatRenderContext &context, CShadowStudioPoseCache &poses )
+		: m_Scene( scene ), m_Context( context ), m_Poses( poses )
+	{
+		static ConVarRef lod( "r_lod" ), entity( "r_entity" ), stats( "r_drawmodelstatsoverlay" );
+		static ConVarRef wireframe( "mat_wireframe" ), sequenceDebug( "r_sequence_debug" );
+		static ConVarRef physicsLighting( "r_PhysPropStaticLighting" ), studioSkin( "r_skin" );
+		const bool eligible = scene.instanceCasters && !ShadowMapsDX12_InViewModelDepthView() && !g_bTextMode &&
+			r_drawothermodels.GetInt() == 1 && !vcollide_wireframe.GetBool() && !wireframe.GetInt() &&
+			!stats.GetInt() && entity.GetInt() == -1 && !sequenceDebug.GetInt();
+		m_Batch = eligible && r_shadowmap_cpu_batch.GetBool();
+		m_Replay = eligible && !m_Batch && r_shadowmap_caster_reuse.GetBool() && !studioSkin.GetInt();
+		m_ForcedLOD = lod.GetInt();
+		m_CheckPhysicsLighting = physicsLighting.GetBool();
+	}
+
+	void Flush()
+	{
+		if ( !m_Count ) return;
+		VPROF_BUDGET( "Shadowmaps.DrawStudioArray", "Shadowmaps" );
+		SetClip( m_Exempt );
+		float color[3];
+		render->GetColorModulation( color );
+		const float blend = render->GetBlend();
+		for ( int i = 0; i < m_Count; ++i )
+			m_Instances[i].m_DiffuseModulation.Init( color[0], color[1], color[2], blend );
+		g_pStudioRender->ClearAllShadows();
+		g_pStudioRender->SetColorModulation( color );
+		g_pStudioRender->SetAlphaModulation( blend );
+		g_pStudioRender->SetViewState( CurrentViewOrigin(), CurrentViewRight(), CurrentViewUp(), CurrentViewForward() );
+		StudioArrayData_t array = { m_Header, m_Hardware, m_Instances, m_Count };
+		g_pStudioRender->DrawModelShadowArray( 1, &array, int( sizeof( m_Instances[0] ) ),
+			STUDIORENDER_SHADOWDEPTHTEXTURE | STUDIORENDER_DRAW_OPAQUE_ONLY );
+		++m_ArrayCount;
+		m_Count = 0;
+	}
+
+	void SetClip( bool exempt )
+	{
+		if ( m_Scene.skyClip && m_Clip != int( exempt ) )
+		{
+			m_Scene.casterDraw->SetCasterClipExempt( exempt );
+			m_Clip = int( exempt );
 		}
 	}
 
-	int frame = -1;
+	void Draw( const ShadowMapSceneCaster_t &caster )
+	{
+		IClientRenderable *renderable = caster.renderable;
+		const model_t *model = renderable->GetModel();
+		const bool studio = model && modelinfo->GetModelType( model ) == mod_studio;
+		const bool exempt = m_Scene.skyClip && studio && caster.skyRegion >= 0 && caster.skyRegion == m_Scene.skyRegion;
+		const bool twoPass = modelinfo->IsTranslucentTwoPass( model );
+		if ( ( m_Batch || m_Replay ) && studio && model == caster.standardRigidStudio && !twoPass &&
+			TryStudioCaster( renderable, model, exempt ) )
+			return;
+
+		Flush();
+		SetClip( exempt );
+		DrawOpaqueRenderable( renderable, twoPass, true );
+		m_Clip = -1; // Arbitrary DrawModel callbacks are an ordering/state boundary.
+		++m_FallbackCount;
+	}
+
+	void Finish()
+	{
+		Flush();
+		VPROF_INCREMENT_COUNTER( "Shadow CPU array instances", m_InstanceCount );
+		VPROF_INCREMENT_COUNTER( "Shadow CPU array submissions", m_ArrayCount );
+		VPROF_INCREMENT_COUNTER( "Shadow CPU pose hits", m_PoseHits );
+		VPROF_INCREMENT_COUNTER( "Shadow CPU ordinary draws", m_FallbackCount );
+	}
+
+private:
+	bool TryStudioCaster( IClientRenderable *renderable, const model_t *model, bool exempt )
+	{
+		IClientUnknown *unknown = renderable->GetIClientUnknown();
+		C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : NULL;
+		C_BaseAnimating *animating = entity ? entity->GetBaseAnimating() : NULL;
+		if ( !animating || renderable != entity->GetClientRenderable() || !entity->m_bReadyToDraw ||
+			renderable->GetRenderClipPlane() || entity->IsFollowingEntity() ||
+			( entity->GetMoveParent() && ( entity->GetParentAttachment() || entity->IsEffectActive( EF_BONEMERGE ) ) ) ||
+			entity->GetRenderMode() != kRenderNormal || entity->GetRenderFX() != kRenderFxNone ||
+			!entity->GetRefEHandle().IsValid() || animating->IsRagdoll() || animating->GetModelScale() != 1.0f ||
+			animating->GetSequence() == -1 || renderable->GetModelInstance() == MODEL_INSTANCE_INVALID )
+			return false;
+		if ( m_CheckPhysicsLighting )
+		{
+			const auto *physics = dynamic_cast<C_PhysicsProp *>( entity );
+			if ( physics && !physics->CanReuseRigidShadowDepth() ) return false;
+		}
+		CStudioHdr *drawHeader = animating->GetModelPtr();
+		if ( !drawHeader || !drawHeader->SequencesAvailable() ) return false;
+		studiohdr_t *header = modelinfo->GetStudiomodel( model );
+		studiohwdata_t *hardware = mdlcache->GetHardwareData( modelinfo->GetCacheHandle( model ) );
+		if ( !header || !hardware || !hardware->m_pLODs || !header->numbodyparts ||
+			!( header->flags & STUDIOHDR_FLAGS_STATIC_PROP ) || ( header->flags & STUDIOHDR_FLAGS_DO_NOT_CAST_SHADOWS ) ||
+			header->numbones != 1 || header->numflexdesc || header->numflexcontrollers || header->numflexrules )
+			return false;
+		const int lastLOD = hardware->m_NumLODs - 1;
+		if ( hardware->m_RootLOD < 0 || lastLOD < hardware->m_RootLOD || lastLOD >= MAX_NUM_LODS ) return false;
+		const Vector &origin = renderable->GetRenderOrigin();
+		const QAngle &angles = renderable->GetRenderAngles();
+		// Match CModelRender::ComputeLOD for a normal depth draw. In particular, project against this chart,
+		// not the chart that originally prepared the root. One model may select different LODs on two faces.
+		const int lod = clamp( m_ForcedLOD == -1 && hardware->m_RootLOD != lastLOD ?
+			hardware->GetLODForMetric( hardware->LODMetric( m_Context.ComputePixelWidthOfSphere( origin, 0.5f ) ) ) :
+			m_ForcedLOD, hardware->m_RootLOD, lastLOD );
+		const int body = renderable->GetBody(), skin = renderable->GetSkin();
+		ShadowStudioPose_t &pose = m_Poses.Get( *entity, model, hardware, origin, angles );
+		if ( m_Replay ) return TryReplay( renderable, *entity, model, pose, lod, body, skin, exempt );
+
+		if ( pose.finestLOD > lod || !animating->IsBoneCacheValid() )
+		{
+			// The engine still performs the first setup (time, draw gates, exact LOD and bone mask).
+			// For a static-prop studio header its single root is already in pose-to-world space.
+			ModelRenderInfo_t info;
+			matrix3x4_t modelToWorld;
+			AngleMatrix( angles, origin, modelToWorld );
+			info.pModelToWorld = &modelToWorld;
+			info.origin = origin;
+			info.angles = angles;
+			info.pModel = model;
+			info.pRenderable = renderable;
+			info.entity_index = entity->entindex();
+			info.instance = renderable->GetModelInstance();
+			info.flags = STUDIO_RENDER | STUDIO_SHADOWDEPTHTEXTURE;
+			info.body = body;
+			info.skin = skin;
+			info.hitboxset = animating->GetHitboxSet();
+			CMatRenderDataReference reference( &m_Context );
+			DrawModelState_t state;
+			matrix3x4_t *bones;
+			Assert( view->GetCurrentlyDrawingEntity() == NULL );
+			view->SetCurrentlyDrawingEntity( entity );
+			const bool ready = modelrender->DrawModelSetup( &m_Context, info, &state, &bones );
+			view->SetCurrentlyDrawingEntity( NULL );
+			if ( !ready || state.m_lod != lod ) return false;
+			pose.root = bones[0];
+			pose.finestLOD = lod;
+		}
+		else
+			++m_PoseHits;
+
+		if ( m_Count && ( m_Hardware != hardware || m_Exempt != exempt || m_LOD != lod ||
+			m_Body != body || m_Skin != skin || m_Count == ARRAYSIZE( m_Instances ) ) )
+			Flush();
+		m_Header = header;
+		m_Hardware = hardware;
+		m_Exempt = exempt;
+		m_LOD = lod;
+		m_Body = body;
+		m_Skin = skin;
+		m_Roots[m_Count] = pose.root;
+		StudioArrayInstanceData_t &instance = m_Instances[m_Count];
+		instance = {};
+		instance.m_nLOD = lod;
+		instance.m_nBody = body;
+		instance.m_nSkin = skin;
+		instance.m_pPoseToWorld = &m_Roots[m_Count++];
+		++m_InstanceCount;
+		entity->DrawBBoxVisualizations();
+		return true;
+	}
+
+	bool TryReplay( IClientRenderable *renderable, C_BaseEntity &entity, const model_t *model, ShadowStudioPose_t &pose,
+		int lod, int body, int skin, bool exempt )
+	{
+		// Unlike a new array packet, a captured strip does not resample its depth material.
+		// Only keep replay for a single, live-checked opaque material, and only after the queue confirms capture.
+		IMaterial *material = NULL;
+		if ( modelinfo->GetModelMaterialCount( model ) != 1 ||
+			modelinfo->GetModelMaterials( model, 1, &material ) != 1 || !material ||
+			material->HasProxy() || material->IsAlphaTested() || material->IsTranslucent() )
+			return false;
+		bool found;
+		IMaterialVar *sway = material->FindVar( "$treesway", &found, false );
+		if ( found && sway->GetIntValue() ) return false;
+		const bool twoSided = material->IsTwoSided(), noDraw = material->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW );
+		SetClip( exempt );
+		if ( pose.replayKey && pose.replayLOD == lod && pose.replayBody == body && pose.replaySkin == skin &&
+			pose.replayMaterial == material && pose.replayTwoSided == twoSided && pose.replayNoDraw == noDraw )
+		{
+			if ( m_Scene.casterDraw->CasterReplayState( pose.replayKey, pose.frame ) == 1 )
+			{
+				m_Scene.casterDraw->ReplayCaster( pose.replayKey );
+				entity.DrawBBoxVisualizations();
+				return true;
+			}
+			DrawOpaqueRenderable( renderable, false, true );
+		}
+		else
+		{
+			pose.replayKey = m_Poses.NextReplayKey();
+			pose.replayLOD = lod;
+			pose.replayBody = body;
+			pose.replaySkin = skin;
+			pose.replayMaterial = material;
+			pose.replayTwoSided = twoSided;
+			pose.replayNoDraw = noDraw;
+			m_Scene.casterDraw->BeginCasterCapture( pose.replayKey, pose.frame );
+			const int drawn = DrawOpaqueRenderable( renderable, false, true );
+			m_Scene.casterDraw->EndCasterCapture();
+			if ( !drawn ) pose.replayKey = 0;
+		}
+		++m_FallbackCount;
+		return true;
+	}
+
+	const ShadowMapDepthScene_t &m_Scene;
+	IMatRenderContext &m_Context;
+	CShadowStudioPoseCache &m_Poses;
+	bool m_Batch, m_Replay, m_CheckPhysicsLighting;
+	int m_ForcedLOD;
+	int m_Clip = 0, m_Count = 0;
+	int m_ArrayCount = 0, m_InstanceCount = 0, m_PoseHits = 0, m_FallbackCount = 0;
+	studiohdr_t *m_Header = NULL;
+	studiohwdata_t *m_Hardware = NULL;
+	int m_LOD, m_Body, m_Skin;
+	bool m_Exempt;
+	static constexpr int kRunCapacity = 64;
+	StudioArrayInstanceData_t m_Instances[kRunCapacity];
+	matrix3x4a_t m_Roots[kRunCapacity];
 };
-// Owned by the client view producer.
-static ShadowCasterReuse_t s_ShadowCasterReuse;
-static uint64 ShadowCasterReuseKey( IClientRenderable *renderable )
-{
-	IClientUnknown *unknown = renderable->GetIClientUnknown();
-	C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : NULL;
-	C_BaseAnimating *animating = entity ? entity->GetBaseAnimating() : NULL;
-	if ( !animating ) return 0;
-	const uint64 context = ShadowMapsDX12_InViewModelDepthView() ? 1 : 0;
-	return ( uint64( (uintp)renderable ) << 1 ) | context;
-}
 struct ShadowDrawCandidate_t
 {
 	int index; // -1 when rejected
@@ -6415,8 +6726,7 @@ static bool BeginShadowOverlayCaster( ShadowMapDepthFootprint_t &footprint, cons
 	}
 	if ( !caster.staticProp && !entity ) { footprint.SetFull( SHADOWMAP_FOOTPRINT_CUSTOM_DRAW ); return false; }
 	if ( projected.full ) { footprint.SetFull( projected.reasons ); return false; }
-	footprint.x0 = MIN( footprint.x0, projected.x0 ); footprint.x1 = MAX( footprint.x1, projected.x1 );
-	footprint.y0 = MIN( footprint.y0, projected.y0 ); footprint.y1 = MAX( footprint.y1, projected.y1 );
+	footprint.Include( projected );
 	return true;
 }
 
@@ -6442,6 +6752,7 @@ public:
 	{
 		// Base pointers are non-owning aliases of these retained scratch entries.
 		m_pWorldRenderList = NULL; m_pWorldListInfo = NULL;
+		m_StudioPoses.Invalidate();
 		for ( int i = 0; i < m_WorldScratch.Count(); ++i )
 		{
 			m_WorldScratch[i].list->Release();
@@ -6475,9 +6786,13 @@ public:
 		SetupCurrentView( origin, angles, VIEW_SHADOW_DEPTH_TEXTURE );
 		ShadowMapsDX12_SetInFeatureDepthView( true );
 		unsigned int visFlags = 0;
-		// Explicit caster arrays and spatial detail queries do not consume BSP
-		// visibility marks. Only a world traversal needs full-map visibility.
-		if ( s.drawWorld )
+		const bool strip = s.stripWidth != 0;
+		// The engine's cropped ortho traversal ignores PVS marks. Don't stamp the whole BSP or
+		// restore receiver visibility when that traversal is active. Older engines still need both.
+		static ConVarRef stripVis( "r_shadowmap_strip_vis", true ), lockPVS( "r_lockpvs" );
+		const bool useStripVis = strip && stripVis.IsValid() && stripVis.GetBool() && !lockPVS.GetBool();
+		const bool setupVis = s.drawWorld && !useStripVis;
+		if ( setupVis )
 			render->ViewSetupVisEx( true, 1, &origin, visFlags );
 		CMatRenderContextPtr context( materials );
 		render->Push3DView( context, *this, 0, NULL, GetFrustum() );
@@ -6490,9 +6805,11 @@ public:
 		const RenderPassStateDX12 savedPass = native->GetPassState();
 		if ( s.skyClip )
 			ShadowMapsDX12_RasterSkyClip( *context, *native, *s.skyClip, s.size );
-		context->PushRenderTargetAndViewport( s.target, s.target, s.x, s.y, s.size, s.size );
+		const int left = s.x + s.stripX, top = s.y + s.stripY;
+		const int w = strip ? s.stripWidth : s.size, h = strip ? s.stripHeight : s.size;
+		context->PushRenderTargetAndViewport( s.target, s.target, left, top, w, h );
 		native->SetPassState( { RenderPassDX12::DepthOnly, RenderViewDX12::Main, 0 } );
-		if ( s.clear ) native->ClearDepthRect( { s.x, s.y, s.size, s.size }, 1.f );
+		if ( s.clear ) native->ClearDepthRect( { left, top, w, h }, 1.f );
 		s.casterDraw->BeginCasterDepth( s.skyClip ? s.skyClip->target : nullptr, s.x, s.y,
 			s.skyClip ? s.skyClip->depthBias : 0.f );
 		MDLCACHE_CRITICAL_SECTION();
@@ -6522,11 +6839,13 @@ public:
 		for ( int i = 0; i < ARRAYSIZE( instances ); ++i )
 			instances[i].m_nAlpha = 255;
 		int count = 0, exemptCount = 0;
+		CShadowStudioDrawRun studioDraws( s, *context, m_StudioPoses );
 		auto drawStaticBatch = [&]( IClientRenderable **props, int &batchCount, bool exempt )
 		{
 			if ( !batchCount ) return;
+			studioDraws.Flush();
 			render->SetColorModulation( white );
-			if ( s.skyClip ) s.casterDraw->SetCasterClipExempt( exempt );
+			studioDraws.SetClip( exempt );
 			staticpropmgr->DrawStaticProps( props, instances, batchCount, true, false, false );
 			batchCount = 0;
 		};
@@ -6561,8 +6880,10 @@ public:
 				for ( int b = 0; b < batches; ++b )
 					ClassifyShadowDrawBatch( m_Batches[b] );
 			}
-			ShadowCasterReuse_t &reuse = s_ShadowCasterReuse;
-			reuse.BeginFrame( gpGlobals->framecount );
+			// Only a clean pass has a matching world list. Never borrow another chart's visibility, or
+			// suppress animated, custom or rigid callbacks whose draw can change the submitted bounds.
+			if ( !strip && s.drawWorld && s.drawStatic && candidateCount >= 24 && r_shadowmap_moc.GetBool() )
+				CullOccludedProps( context, s, candidateCount );
 			for ( int i = 0; i < candidateCount; ++i )
 			{
 				int casterIndex = m_Candidates[i].index;
@@ -6583,35 +6904,17 @@ public:
 				}
 				else
 				{
-					const model_t *model = caster.renderable->GetModel();
-					const bool modelCaster = model && modelinfo->GetModelType( model ) == mod_studio;
-					if ( s.skyClip ) s.casterDraw->SetCasterClipExempt( modelCaster && caster.skyRegion >= 0 && caster.skyRegion == s.skyRegion );
-					const uint64 key = modelCaster && s.instanceCasters && r_shadowmap_caster_reuse.GetBool() ?
-						ShadowCasterReuseKey( caster.renderable ) : 0;
-					const int state = key ? s.casterDraw->CasterReplayState( key, gpGlobals->framecount ) : 2;
-					const bool captured = key && reuse.HasElement( key );
-					if ( captured && state == 1 )
-						s.casterDraw->ReplayCaster( key );
-					else
-					{
-						const bool capture = key && !captured && state != 2;
-						if ( capture ) s.casterDraw->BeginCasterCapture( key, gpGlobals->framecount );
-						DrawOpaqueRenderable( caster.renderable, modelinfo->IsTranslucentTwoPass( model ), true );
-						if ( capture )
-						{
-							s.casterDraw->EndCasterCapture();
-							reuse.Insert( key );
-						}
-					}
+					studioDraws.Draw( caster );
 					// SetupBones/custom draw callbacks can refresh bounds during drawing.
 					if ( sampleBounds ) AddChangedShadowBounds( *s.overlayFootprint, caster );
 				}
 			}
+			studioDraws.Finish();
 			drawStaticBatch( statics, count, false );
 			drawStaticBatch( exemptStatics, exemptCount, true );
 		}
 		if ( s.instanceCasters ) s.casterDraw->EndCasterBatch();
-		if ( s.skyClip ) s.casterDraw->SetCasterClipExempt( false );
+		studioDraws.SetClip( false );
 		RopeManager()->DrawRenderCache( true, s.overlayRopeFootprint );
 		g_pParticleSystemMgr->DrawRenderCache( context, true );
 		if ( s.drawDetail )
@@ -6626,7 +6929,7 @@ public:
 		render->PopView( context, GetFrustum() );
 		*areaBits = savedAreaBits;
 		memcpy( GetFrustum(), savedFrustum, sizeof( savedFrustum ) );
-		if ( s.drawWorld )
+		if ( setupVis )
 			m_pMainView->SetupVis( s.receiverView, visFlags, m_pReceiverVis );
 		SetupCurrentView( savedOrigin, savedAngles, savedId );
 		ShadowMapsDX12_SetInFeatureDepthView( false );
@@ -6634,6 +6937,46 @@ public:
 		render->SetBlend( savedBlend ); render->SetColorModulation( savedColor );
 	}
 private:
+	// CSM clean passes can recur every frame. Probe low-yield cascades every eighth rebuild instead of
+	// rasterizing a second world for a handful of props. A skipped probe draws all candidates as usual.
+	int m_SunProbeDelay[4] = {};
+	void CullOccludedProps( IMatRenderContext *context, const ShadowMapDepthScene_t &s, int count )
+	{
+		const bool ortho = s.lightView.m_bOrtho;
+		int &delay = m_SunProbeDelay[( s.x != 0 ) + 2 * ( s.y != 0 )];
+		if ( ortho && delay )
+		{
+			--delay;
+			return;
+		}
+		static CreateInterfaceFn factory = Sys_GetFactory( "engine" );
+		static auto *moc = factory ? static_cast<IShadowOcclusion *>(
+			factory( ENGINE_SHADOW_OCCLUSION_VERSION, nullptr ) ) : nullptr;
+		if ( !moc ) return;
+		VMatrix view, projection, clip;
+		context->GetMatrix( MATERIAL_VIEW, &view );
+		context->GetMatrix( MATERIAL_PROJECTION, &projection );
+		MatrixMultiply( projection, view, clip );
+		int hidden = 0;
+		if ( moc->Build( m_pWorldRenderList, BuildEngineDrawWorldListFlags( m_DrawFlags ), clip,
+			ortho, s.size, s.skyClip ? s.skyClip->clipPositions : nullptr, s.skyClip ? s.skyClip->vertexCount : 0 ) )
+		{
+			for ( int i = 0; i < count; ++i )
+			{
+				int &index = m_Candidates[i].index;
+				if ( index < 0 ) continue;
+				const auto &prop = ( *s.casters )[index];
+				if ( prop.immutable && moc->Hidden( prop.mins, prop.maxs ) )
+				{
+					index = -1;
+					++hidden;
+				}
+			}
+		}
+		if ( ortho && hidden * 10 < count ) delay = 7;
+	}
+
+	CShadowStudioPoseCache m_StudioPoses;
 	CUtlVector<ShadowDrawBatch_t> m_Batches;
 	CUtlVector<ShadowDrawCandidate_t> m_Candidates;
 	struct WorldScratch_t { IWorldRenderList *list; ClientWorldListInfo_t *info; };

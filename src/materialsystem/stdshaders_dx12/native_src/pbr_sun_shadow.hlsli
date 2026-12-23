@@ -620,6 +620,13 @@ float3 ShadowMap_SunResultAfterSky( ShadowMapReceiver r, float invalidVisibility
 	const bool cascaded = first < DX12_SHADOW_CSM_CASCADES;
 	const uint second = cascaded ? ShadowMap_NextSunCascade( first ) : 4;
 	const float fade = cascaded ? ShadowMap_SunCascadeFade( r.positionWS ) : 1.0;
+#if defined( PBR_DEFERRED_HLSLI )
+	// Outside CSM, skip the two zero-weight cascade entries. Within it, stop
+	// once the first valid chart has taken the entire weight.
+	const uint startEntry = fade == 1.0 ? 2u : 0u;
+#else
+	const uint startEntry = 0u;
+#endif
 	// The static map holds the receiver's own mesh: its footprint starts outside the faceted surface, two texels along
 	// the projected vertex normal.
 	const float3 lateral = r.vertexNormalWS - cSunTravel.xyz * dot( r.vertexNormalWS, cSunTravel.xyz );
@@ -627,7 +634,7 @@ float3 ShadowMap_SunResultAfterSky( ShadowMapReceiver r, float invalidVisibility
 	float staticWeight = fade;
 	// Entries: the cascade, the one its edge blends into, then the static sun map, which takes every share the others
 	// could not serve.
-	[loop] for ( uint entry = 0; entry < 3; ++entry )
+	[loop] for ( uint entry = startEntry; entry < 3; ++entry )
 	{
 		const uint mapIndex = entry == 0 ? first : entry == 1 ? second : 4;
 		const float weight = entry == 2 ? staticWeight : ( 1.0 - fade ) * ( entry == 0 ? keep : 1.0 - keep );
@@ -649,6 +656,9 @@ float3 ShadowMap_SunResultAfterSky( ShadowMapReceiver r, float invalidVisibility
 		}
 		else if ( cascade ) { staticWeight += weight; continue; }
 		result += weight * mapResult;
+#if defined( PBR_DEFERRED_HLSLI )
+		if ( entry == 0u && keep == 1.0 && fade == 0.0 ) break;
+#endif
 	}
 	return result;
 }

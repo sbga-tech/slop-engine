@@ -49,6 +49,7 @@ BEGIN_VS_SHADER_FLAGS( TerrorEnginePost, "L4D2 EnginePost composition", SHADER_N
 		SHADER_PARAM( VOMITENABLE, SHADER_PARAM_TYPE_BOOL, "0", "Actual screen PCF present" )
 		SHADER_PARAM( FADECOLOR, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "Original vieweffects RGBA" )
 		SHADER_PARAM( FADE, SHADER_PARAM_TYPE_INTEGER, "0", "0 off, 1 lerp, 2 modulate" )
+		SHADER_PARAM( DX12RCAS, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "Fused RCAS constants; zero inverse size disables" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -57,6 +58,7 @@ BEGIN_VS_SHADER_FLAGS( TerrorEnginePost, "L4D2 EnginePost composition", SHADER_N
 		params[INTERNAL_VIGNETTETEXTURE]->SetStringValue( "dev/vignette" );
 		const int nZero[] = { AAENABLE, NOISEENABLE, VIGNETTEENABLE,
 			LOCALCONTRASTENABLE, BLURREDVIGNETTEENABLE, VOMITENABLE, FADE };
+		params[DX12RCAS]->SetVecValue( 0.f, 0.f, 0.f, 0.f );
 		for ( int i = 0; i < ARRAYSIZE( nZero ); ++i )
 			if ( !params[nZero[i]]->IsDefined() ) params[nZero[i]]->SetIntValue( 0 );
 		const int nOne[] = { BLOOMENABLE, ALLOWNOISE, ALLOWVIGNETTE, ALLOWLOCALCONTRAST };
@@ -113,7 +115,10 @@ BEGIN_VS_SHADER_FLAGS( TerrorEnginePost, "L4D2 EnginePost composition", SHADER_N
 		}
 		DYNAMIC_STATE
 		{
-			BindTexture( SHADER_SAMPLER0, BASETEXTURE, -1 );
+			const float *pSharpen = params[DX12RCAS]->GetVecValue();
+			const bool bSharpen = pSharpen[3] > 0.f;
+			if ( !bSharpen )
+				BindTexture( SHADER_SAMPLER0, BASETEXTURE, -1 );
 			BindTexture( SHADER_SAMPLER1, FBTEXTURE, -1 );
 			ShaderColorCorrectionInfo_t ccInfo;
 			pShaderAPI->GetCurrentColorCorrection( &ccInfo );
@@ -146,7 +151,8 @@ BEGIN_VS_SHADER_FLAGS( TerrorEnginePost, "L4D2 EnginePost composition", SHADER_N
 			value[0] = time - (float)(int)( time * 0.001f ) * 1000.0f;
 			DX12SetPixelShaderConstant( 7, value );
 
-			const bool bContrast = params[ALLOWLOCALCONTRAST]->GetIntValue() && params[LOCALCONTRASTENABLE]->GetIntValue();
+			const bool bContrast = !bSharpen && params[ALLOWLOCALCONTRAST]->GetIntValue() &&
+				params[LOCALCONTRASTENABLE]->GetIntValue();
 			const bool bBlurredVignette = bContrast && params[BLURREDVIGNETTEENABLE]->GetIntValue();
 			value[0] = params[LOCALCONTRASTSCALE]->GetFloatValue();
 			value[1] = params[LOCALCONTRASTMIDTONEMASK]->GetFloatValue();
@@ -198,8 +204,13 @@ BEGIN_VS_SHADER_FLAGS( TerrorEnginePost, "L4D2 EnginePost composition", SHADER_N
 			value[2] = value[3] = 0.0f;
 			DX12SetPixelShaderConstant( 16, value );
 			const Vector display = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_DX12_DISPLAY_TRANSFORM );
-			value[0] = MAX( display.x, 1.0f ); value[1] = value[2] = value[3] = 0.0f;
+			const ImageFormat format = params[FBTEXTURE]->GetTextureValue()->GetImageFormat();
+			const bool packed = pSharpen[1] > 0.f && format != IMAGE_FORMAT_RGBA16161616F;
+			value[0] = MAX( display.x, 1.0f );
+			value[1] = packed ? ( format == IMAGE_FORMAT_R11G11B10F ? 1.f : 2.f ) : 0.f;
+			value[2] = value[3] = 0.f;
 			DX12SetPixelShaderConstant( 17, value );
+			DX12SetPixelShaderConstant( 18, pSharpen );
 			DECLARE_DYNAMIC_VERTEX_SHADER( screenspaceeffect_vs51 );
 			SET_DYNAMIC_VERTEX_SHADER( screenspaceeffect_vs51 );
 			DECLARE_DYNAMIC_PIXEL_SHADER( terror_engine_post_ps51 );

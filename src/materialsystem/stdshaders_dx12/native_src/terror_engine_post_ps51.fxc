@@ -2,6 +2,7 @@
 // ported to native input/output and constant buffers. Combo directives are the ps20b set.
 #define DX12_LEGACY_PS20B 1
 #include "dx12_preamble.h"
+#include "postfx_rcas.hlsli"
 // L4D2 Engine_Post reconstruction from the pinned retail shader bytecode.
 // Original source CRC AA426DD5, engine_post_ps20b.vcs static 0/8, dynamics
 // 0..251. See E:/l4d2_work/m4/postprocess_integration.txt for IDs and order.
@@ -64,7 +65,8 @@ cbuffer terror_engine_post_ps2x : register( b1, space1 )
 	float4 InvViewportTransform; // @legacy ps:c14
 	float4 ViewFadeColor; // @legacy ps:c15
 	float2 DesaturationAndFade; // @legacy ps:c16
-	float HDRPeak; // @legacy ps:c17
+	float2 DisplayInput; // @legacy ps:c17
+	float4 SharpenParams; // @legacy ps:c18
 };
 
 
@@ -121,7 +123,8 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	float2 fbUV = bloomUV * uvTransform.wz + uvTransform.xy;
 	float4 bloom;
 	float3 color;
-	float hdrPeak = max( HDRPeak, 1.0f );
+	float hdrPeak = max( DisplayInput.x, 1.0f );
+	bool encoded = DisplayInput.y == 2.0;
 #if VOMIT_ENABLE
 	float4 screen = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, bloomUV );
 	float2 refract = ( screen.rg - 0.5f ) * VomitColor1.w;
@@ -145,11 +148,22 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	// scene luminance. Neither is a network timer or a synthetic screen fade.
 	color = screen.b * ( vomitColor * bloom.a - tinted ) + tinted;
 #else
-	color = FBTextureSampler.tex.Sample( FBTextureSampler.smp, fbUV ).rgb;
+	[branch] if ( SharpenParams.w > 0.0f )
+	{
+		float3 sharpened = PostRcas( FBTextureSampler.tex, FBTextureSampler.smp, fbUV, SharpenParams, encoded );
+		// Match the old sharpen draw's FP16 frame copy before converting to display space.
+		color = f16tof32( f32tof16( sharpened ) );
+		bloom = 0;
+	}
+	else
+	{
+		color = FBTextureSampler.tex.Sample( FBTextureSampler.smp, fbUV ).rgb;
+		bloom = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, bloomUV );
+	}
 #if CONVERT_FROM_LINEAR
-	color = RetailLinearToSRGB( color / hdrPeak );
+	if ( !encoded || SharpenParams.w > 0.0f )
+		color = RetailLinearToSRGB( color / hdrPeak );
 #endif
-	bloom = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, bloomUV );
 #endif
 
 #if LOCAL_CONTRAST_ENABLE
@@ -200,6 +214,11 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	// Native pre-bloom tonemapping owns exposure. Retail static 0/8 does not
 	// call SDK FinalOutput or apply another tone-map / output sRGB transform.
 #if LINEAR_OUTPUT
+	if ( DisplayInput.y > 0.0f )
+	{
+		float noiseCode = frac( 52.9829189 * frac( dot( dx12In.projPos.xy, float2( 0.06711056, 0.00583715 ) ) ) );
+		color += ( noiseCode - 0.5 ) / 255.0;
+	}
 	// Effects above operate in normalized display-sRGB; restore the HDR scene scale for scRGB.
 	color = RetailSRGBToLinear( color ) * hdrPeak;
 #endif

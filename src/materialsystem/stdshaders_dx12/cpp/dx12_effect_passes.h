@@ -193,26 +193,38 @@ static_assert( sizeof( PostConstantsDX12 ) == 48 );
 enum PostPass : int
 {
 	PostDownsample, PostUpsample, PostFlareThreshold, PostFlare, PostKawaseDown, PostKawaseUp,
-	PostGlare, PostBloomFirst, PostGlareReduce, PostAwb, PostJpeg, PostDof, PostDofMSAA, PostPassCount
+	PostGlare, PostBloomFirst, PostGlareReduce, PostAwb, PostJpeg, PostDof, PostDofMSAA, PostFlareThresholdKawase,
+	PostDownsampleTiled, PostBloomFirstTiled, PostUpsampleTiled, PostKawaseRoundTrip, PostGlareTiled,
+	PostPassCount
 };
+
+inline constexpr bool PostUsesAuxiliaryOutput( int pass )
+{
+	return pass == PostBloomFirst || pass == PostBloomFirstTiled;
+}
 
 
 inline constexpr GroupCount PostGroups( int pass, Extent destination )
 {
 	if ( pass == PostGlareReduce )
 		return { destination.width, destination.height, 1 };
+	if ( pass == PostFlareThresholdKawase )
+		return Groups( destination, 16, 8 );
+	if ( pass == PostKawaseRoundTrip )
+		return Groups( destination, 16, 16 );
 	const uint32 side = pass == PostJpeg ? 16 : 8;
 	return Groups( destination, side, side );
 }
 
 inline constexpr bool PostUsesSource2( int pass, float p1 )
 {
-	return pass == PostUpsample || pass == PostGlare || pass == PostAwb || ( pass == PostKawaseDown && p1 > 0.f );
+	return pass == PostUpsample || pass == PostUpsampleTiled || pass == PostGlare || pass == PostGlareTiled ||
+		pass == PostAwb || ( pass == PostKawaseDown && p1 > 0.f );
 }
 
 inline constexpr bool PostUsesParams1( int pass )
 {
-	return pass == PostBloomFirst || pass == PostAwb || pass == PostJpeg || pass == PostDof;
+	return PostUsesAuxiliaryOutput( pass ) || pass == PostAwb || pass == PostJpeg || pass == PostDof;
 }
 
 inline PostConstantsDX12 MakePostConstants( int pass, Extent source, Extent destination, float texelScale,

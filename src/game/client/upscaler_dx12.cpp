@@ -74,6 +74,8 @@ static void OnUpscalerChanged( IConVar *pVar, const char *pOldValue, float flOld
 ConVar r_upscaler( "r_upscaler", "1", FCVAR_ARCHIVE,
 	"Upscaler: 0 off, 1 auto, 2 DLSS, 3 FSR, 4 XeSS, 5 SMAA T2x, 7 DLSS RR",
 	true, 0, true, 7, OnUpscalerChanged );
+static ConVar r_upscaler_smaa_fused( "r_upscaler_smaa_fused", "1", FCVAR_CHEAT,
+	"Fuse native SMAA neighborhood blending and temporal resolve (0 selects the split path)" );
 // r_upscaler 6 (the removed lightweight mode) is migrated once after config.cfg runs: SMAA T2x at native scale.
 static ConVar r_upscaler_migrated( "r_upscaler_migrated", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN,
 	"Tracks the upscaler settings update" );
@@ -167,7 +169,7 @@ struct MaterialPass
 	CMaterialReference material;
 	unsigned input[ARRAYSIZE( Pass::kInputVars )]{}, output[ARRAYSIZE( Pass::kOutputVars )]{};
 	unsigned constants[ARRAYSIZE( Pass::kConstantVars )]{};
-} s_Passes[Pass::Count];
+} s_Passes[Pass::Count], s_FusedSmaa;
 
 enum Target
 {
@@ -185,15 +187,20 @@ double s_LastDispatchTime;
 
 void CreateMaterials( IMaterialSystem &system )
 {
-	for ( int i = 0; i < Pass::Count; ++i )
+	const auto create = [&]( MaterialPass &pass, int i, bool fused )
 	{
 		auto *params = new KeyValues( "DX12_Upscale" );
 		params->SetInt( "$pass", i );
-		auto &pass = s_Passes[i];
-		auto *material = system.CreateMaterial( CFmtStr( "dx12/%s", Pass::kLayouts[i].logical ), params );
+		if ( fused )
+			params->SetInt( "$smaafused", 1 );
+		auto *material = system.CreateMaterial(
+			CFmtStr( "dx12/%s%s", Pass::kLayouts[i].logical, fused ? "_fused" : "" ), params );
 		pass.material.Init( material );
 		if ( material ) material->DecrementReferenceCount();
-	}
+	};
+	for ( int i = 0; i < Pass::Count; ++i )
+		create( s_Passes[i], i, false );
+	create( s_FusedSmaa, Pass::SmaaTemporal, true );
 }
 
 void CreateTargets()
@@ -240,13 +247,15 @@ void CreateLuts( IMaterialSystem &system )
 }
 
 bool RunPass( IMatRenderContextDX12 &context, Pass::Pass which, uint32 w, uint32 h,
-	std::initializer_list<ITexture *> inputs, std::initializer_list<ITexture *> outputs, const float ( &constants )[4][4] )
+	std::initializer_list<ITexture *> inputs, std::initializer_list<ITexture *> outputs, const float ( &constants )[4][4],
+	bool fused = false )
 {
-	auto &pass = s_Passes[which];
+	Assert( !fused || which == Pass::SmaaTemporal );
+	auto &pass = fused ? s_FusedSmaa : s_Passes[which];
 	if ( !pass.material.IsValid() || pass.material->IsErrorMaterial() )
 		return false;
-	Assert( inputs.size() == static_cast<size_t>( Pass::kLayouts[which].inputs ) &&
-		outputs.size() == static_cast<size_t>( Pass::kLayouts[which].outputs ) );
+	Assert( inputs.size() == static_cast<size_t>( Pass::kLayouts[which].inputs + fused ) &&
+		outputs.size() == static_cast<size_t>( Pass::kLayouts[which].outputs + fused ) );
 	for ( auto *texture : inputs )
 		if ( !texture || texture->IsError() ) return false;
 	for ( auto *texture : outputs )
@@ -265,7 +274,8 @@ bool RunPass( IMatRenderContextDX12 &context, Pass::Pass which, uint32 w, uint32
 	}
 	for ( i = 0; i < Pass::kLayouts[which].constants; ++i )
 		pass.material->FindVarFast( Pass::kConstantVars[i], &pass.constants[i] )->SetVecValue( constants[i], 4 );
-	context.Dispatch( pass.material, ( w + 7 ) / 8, ( h + 7 ) / 8, 1 );
+	const uint32 group = fused ? 16 : 8;
+	context.Dispatch( pass.material, ( w + group - 1 ) / group, ( h + group - 1 ) / group, 1 );
 	return true;
 }
 
@@ -346,9 +356,15 @@ bool RunNativeAA( IMatRenderContextDX12 &context, ITexture *color, ITexture *mot
 	};
 	// T2x keeps the raw spatial phase, not the temporal result. Write it once and read it in both frames.
 	ITexture *read = s_Targets[History0 + ( s_WriteHistory ^ 1u )], *write = s_Targets[History0 + s_WriteHistory];
-	return RunPass( context, Pass::SmaaEdges, w, h, { color }, { s_Targets[Edges] }, constants ) &&
-		RunPass( context, Pass::SmaaWeights, w, h, { s_Targets[Edges], s_AreaLut, s_SearchLut }, { s_Targets[Weights] }, constants ) &&
-		RunPass( context, Pass::SmaaNeighborhood, w, h, { color, s_Targets[Weights] }, { write }, constants ) &&
+	if ( !RunPass( context, Pass::SmaaEdges, w, h, { color }, { s_Targets[Edges] }, constants ) ||
+		!RunPass( context, Pass::SmaaWeights, w, h, { s_Targets[Edges], s_AreaLut, s_SearchLut },
+			{ s_Targets[Weights] }, constants ) )
+		return false;
+	if ( frame.renderWidth == w && frame.renderHeight == h && r_upscaler_smaa_fused.GetBool() &&
+		RunPass( context, Pass::SmaaTemporal, w, h, { color, read, motion, s_Targets[Weights] },
+			{ output, write }, constants, true ) )
+		return true;
+	return RunPass( context, Pass::SmaaNeighborhood, w, h, { color, s_Targets[Weights] }, { write }, constants ) &&
 		RunPass( context, Pass::SmaaTemporal, w, h, { write, read, motion }, { output }, constants );
 }
 
@@ -497,6 +513,7 @@ void UpscalerDX12_Shutdown()
 {
 	for ( auto &pass : s_Passes )
 		pass.material.Shutdown();
+	s_FusedSmaa.material.Shutdown();
 	for ( auto &target : s_Targets )
 		target.Shutdown();
 	s_AreaLut.Shutdown();

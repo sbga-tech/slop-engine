@@ -215,7 +215,7 @@ abstract_class IShadowCasterSink
 {
 public:
 	// isStaticProp: a CStaticProp registered by the engine (draw through the 512-entry static-prop depth batches)
-	virtual void Add( IClientRenderable *pRenderable, bool isStaticProp ) = 0;
+	virtual void Add( IClientRenderable *pRenderable, bool isStaticProp, const Vector &mins, const Vector &maxs ) = 0;
 };
 
 

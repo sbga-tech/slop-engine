@@ -61,7 +61,8 @@ void main( uint3 id : SV_DispatchThreadID )
 			float4 sample = gTrace.Load( int3( chosen, 0 ) );
 			confidence = sample.a;
 			hitDistance = length( ray.xyz - r.P );
-			delta = SSR_RawHitCorrection( r, sample.rgb, confidence, hitDistance );
+			[branch] if ( gSSRLimits.w == 0.0 )
+				delta = SSR_RawHitCorrection( r, sample.rgb, confidence, hitDistance );
 		}
 	}
 	float3 rgb = gSSRLimits.w != 0.0 ? SSR_DebugColor( r, confidence ) : delta;

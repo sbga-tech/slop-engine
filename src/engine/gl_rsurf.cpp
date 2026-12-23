@@ -8,6 +8,7 @@
 
 
 #include "render_pch.h"
+#include "ivrenderview.h"
 #include "client.h"
 #include "gl_model_private.h"
 #include "gl_water.h"
@@ -53,10 +54,16 @@
 #ifndef DEDICATED
 #include "Overlay.h"
 #endif
+#if defined( _WIN64 ) && !defined( DEDICATED )
+#include "ishadowocclusion.h"
+#include "../thirdparty/masked_occlusion_culling/MaskedOcclusionCulling.h"
+#endif
 #include "paint.h"
 #include "disp.h"
 #include "mathlib/volumeculler.h"
 #include "vstdlib/jobthread.h"
+#include "main_view_occlusion.h"
+#include <float.h>
 
 #if defined(_PS3)
 #include "buildindices_PS3.h"
@@ -170,6 +177,11 @@ static bool r_bTopViewNoVisCheck = false;
 static Vector2D s_OrthographicCenter(0.0f, 0.0f);
 static Vector2D s_OrthographicHalfDiagonal(0.0f, 0.0f);
 static const CVolumeCuller *s_pTopViewVolumeCuller = NULL;
+
+#if defined( _WIN64 ) && !defined( DEDICATED )
+static ConVar r_shadowmap_strip_vis( "r_shadowmap_strip_vis", "1", 0,
+	"Build scrolling cascade strips from the light frustum without stamping map visibility." );
+#endif
 
 //-----------------------------------------------------------------------------
 //
@@ -2658,6 +2670,10 @@ static WorldShadowGroup_t ClassifyWorldShadowGroup( const CMSurfaceSortList &sor
 	return pMaterial->IsAlphaTested() ? WORLD_SHADOW_GROUP_ALPHATESTED : WORLD_SHADOW_GROUP_MESH;
 }
 
+#if defined( _WIN64 ) && !defined( DEDICATED )
+#include "shadow_occlusion.inl"
+#endif
+
 // Minimize the number of draw calls - try to have one draw call per shadow mesh (cf g_Meshes build in WorldStaticMeshCreate)
 static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, CWorldRenderList *pRenderList, unsigned long flags )
 {
@@ -4049,6 +4065,7 @@ public:
 		CWorldRenderList *pRenderList,
 		WorldListInfo_t* pInfo,
 		bool bShadowDepth,
+		bool bShadowStrip,
 		const Vector& currentViewOrigin,
 		int visFrameCount,
 		bool bDrawTopView,
@@ -4063,6 +4080,10 @@ public:
 		bool bViewerInSolidSpace,
 		const Vector& modelOrigin );
 
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	void EnableOccluderCollection() { m_bCollectOccluders = true; }
+#endif
+
 private:
 
 	virtual JobStatus_t	DoExecute();
@@ -4071,6 +4092,7 @@ private:
 	// Fast path for rendering top-views
 	void				R_RenderWorldTopView( CWorldRenderList *pRenderList, mnode_t *node );
 	void				R_BuildWorldListNoCull( CWorldRenderList *pRenderList, mnode_t *node );
+	int					R_BuildShadowStripWorldList( CWorldRenderList *pRenderList, mnode_t *node );
 
 	inline bool			R_CullNode( mnode_t *pNode );
 	inline bool			R_CullNodeTopView( mnode_t *pNode );
@@ -4087,6 +4109,10 @@ private:
 	CWorldRenderList*		m_pRenderList;
 	WorldListInfo_t*		m_pWorldListInfo;
 	bool					m_bShadowDepth;
+	bool					m_bShadowStrip;
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	bool					m_bCollectOccluders = false;
+#endif
 
 	Vector					m_currentViewOrigin;
 	int						m_visFrameCount;
@@ -4110,6 +4136,7 @@ CBuildWorldListsJob::CBuildWorldListsJob(
 	CWorldRenderList *pRenderList,
 	WorldListInfo_t* pInfo,
 	bool bShadowDepth,
+	bool bShadowStrip,
 	const Vector& currentViewOrigin,
 	int visFrameCount,
 	bool bDrawTopView,
@@ -4127,6 +4154,7 @@ CBuildWorldListsJob::CBuildWorldListsJob(
 	m_pRenderList( pRenderList ),
 	m_pWorldListInfo( pInfo ),
 	m_bShadowDepth( bShadowDepth ),
+	m_bShadowStrip( bShadowStrip ),
 	m_currentViewOrigin( currentViewOrigin ),
 	m_visFrameCount(visFrameCount),
 	m_bDrawTopView( bDrawTopView ),
@@ -4149,7 +4177,19 @@ JobStatus_t CBuildWorldListsJob::DoExecute()
 	{
 		if ( m_bShadowDepth )
 		{
-			R_BuildWorldListNoCull( m_pRenderList, host_state.worldbrush->nodes );
+			if ( m_bShadowStrip )
+			{
+				VPROF_BUDGET( "Shadowmaps::BuildStripWorldList", "Shadowmaps" );
+				const int nVisited = R_BuildShadowStripWorldList( m_pRenderList, host_state.worldbrush->nodes );
+				VPROF_INCREMENT_COUNTER( "Shadow strip BSP nodes visited", nVisited );
+				VPROF_INCREMENT_COUNTER( "Shadow strip BSP leaves submitted", m_pRenderList->m_leaves.Count() );
+				(void)nVisited;
+			}
+			else
+			{
+				VPROF_BUDGET( "Shadowmaps::BuildLegacyWorldList", "Shadowmaps" );
+				R_BuildWorldListNoCull( m_pRenderList, host_state.worldbrush->nodes );
+			}
 		}
 		else
 		{
@@ -4299,6 +4339,10 @@ void CBuildWorldListsJob::R_RecursiveWorldNode( CWorldRenderList *pRenderList, m
 			else
 			{
 				Shader_WorldSurface( pRenderList, surfID );
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+				if ( m_bCollectOccluders )
+					m_bCollectOccluders = MainViewOcclusion::AddSurface( surfID );
+#endif
 			}
 		}
 
@@ -4322,7 +4366,8 @@ void CBuildWorldListsJob::R_RenderWorldTopView( CWorldRenderList *pRenderList, m
 			return;		// solid
 
 		// Check PVS signature
-		if ( !m_bTopViewNoVisCheck )
+		// The opted-in strip would have marked all nodes visible in the legacy path.
+		if ( !m_bTopViewNoVisCheck && !m_bShadowStrip )
 		{
 			//if (node->visframe != m_visFrameCount)	// original, causes flicker in rare circumstances, race condition if view m > view n pvs setup (viscache) overwrites this var in main mem
 			if (node->visframe < m_visFrameCount) // to protect against race condition, may rarely give false positive - simpler for those rare frames where it occurs rather than locking or duping this member per view
@@ -4447,6 +4492,29 @@ void CBuildWorldListsJob::R_BuildWorldListNoCull( CWorldRenderList *pRenderList,
 	for ( int i = 0; i < leafCount; i++ )
 	{
 		R_DrawLeafNoCull( pRenderList, leafList[i] );
+	}
+}
+
+int CBuildWorldListsJob::R_BuildShadowStripWorldList( CWorldRenderList *pRenderList, mnode_t *node )
+{
+	int nVisited = 0;
+	for ( ;; )
+	{
+		++nVisited;
+		// Use the guarded light frustum of the pushed view, or its area frustum when portals restrict it.
+		// The small-node exemption and the leaf surface/displacement rules match the legacy shadow build.
+		if ( node->contents == CONTENTS_SOLID || ( node->contents >= -1 && R_CullNode( node ) ) )
+			return nVisited;
+
+		if ( node->contents >= 0 )
+		{
+			R_DrawLeafNoCull( pRenderList, (mleaf_t *)node );
+			return nVisited;
+		}
+
+		// Submit leaves as we find them; a strip need not fit into the legacy fixed-size leaf array.
+		nVisited += R_BuildShadowStripWorldList( pRenderList, node->children[1] );
+		node = node->children[0];
 	}
 }
 
@@ -4778,6 +4846,10 @@ void R_BuildWorldLists( IWorldRenderList *pRenderListIn, WorldListInfo_t* pInfo,
 	// Safety measure just in case. I haven't seen that we need this, but...
 	if ( g_LostVideoMemory )
 	{
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+		if ( !bShadowDepth )
+			MainViewOcclusion::BeginBuild( false );
+#endif
 		if (pInfo)
 		{
 			pInfo->m_ViewFogVolume = MAT_SORT_GROUP_STRICTLY_ABOVEWATER;
@@ -4855,6 +4927,23 @@ void R_BuildWorldLists( IWorldRenderList *pRenderListIn, WorldListInfo_t* pInfo,
 		extern unsigned char g_RenderAreaBits[32];
 		extern bool g_bViewerInSolidSpace;
 
+		bool bShadowStrip = false;
+#if defined( _WIN64 ) && !defined( DEDICATED )
+		if ( bShadowDepth && pVisData && pVisData->m_fDistToAreaPortalTolerance == FLT_MAX &&
+			iForceViewLeaf == -1 && !pWaterReflectionHeight && r_shadowmap_strip_vis.GetBool() )
+		{
+			const CViewSetup &view = g_EngineRenderer->ViewGetCurrent();
+			// The feature's full ortho charts are centered; its scrolling edge strips shift X or Y in clip space.
+			if ( view.m_bOrtho && view.m_bCustomProjMatrix && !view.m_bCustomViewMatrix &&
+				pVisData->m_vecVisOrigin == view.origin &&
+				( view.m_matCustomProjMatrix[0][3] != 0.0f || view.m_matCustomProjMatrix[1][3] != 0.0f ) )
+			{
+				static ConVarRef lockPVS( "r_lockpvs" );
+				bShadowStrip = !lockPVS.GetBool();
+			}
+		}
+#endif
+
 		if ( !r_drawtopview )
 		{
 			R_SetupAreaBits( iForceViewLeaf, pVisData, pWaterReflectionHeight );
@@ -4867,6 +4956,7 @@ void R_BuildWorldLists( IWorldRenderList *pRenderListIn, WorldListInfo_t* pInfo,
 			pRenderList,
 			pInfo,
 			bShadowDepth,
+			bShadowStrip,
 			CurrentViewOrigin(),
 			r_visframecount,
 			r_drawtopview,
@@ -4881,7 +4971,24 @@ void R_BuildWorldLists( IWorldRenderList *pRenderListIn, WorldListInfo_t* pInfo,
 			g_bViewerInSolidSpace,
 			modelorg );
 
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+		const bool bCollectOccluders = !bShadowDepth && MainViewOcclusion::BeginBuild(
+			!g_ClientDLL->IsBuildWRThreaded() && !r_drawtopview && !g_bViewerInSolidSpace &&
+			iForceViewLeaf < 0 && !pVisData && !pWaterReflectionHeight &&
+			r_frustumcullworld.GetBool() && r_drawworld.GetBool() && r_drawleaf.GetInt() < 0 &&
+			!ShouldDrawInWireFrameMode() && !r_hidepaintedsurfaces.GetBool() &&
+			!g_pMaterialSystemConfig->bDrawFlat && !g_pMaterialSystemConfig->bMeasureFillRate &&
+			!g_pMaterialSystemConfig->bVisualizeFillRate && !g_pMaterialSystemConfig->m_bSuppressRendering );
+		if ( bCollectOccluders )
+			pJob->EnableOccluderCollection();
+#endif
+
 		g_ClientDLL->QueueBuildWorldListJob( pJob );
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+		if ( bCollectOccluders )
+			MainViewOcclusion::EndBuild( pRenderList->m_bWaterVisible ||
+				( pInfo && pInfo->m_ViewFogVolume == MAT_SORT_GROUP_STRICTLY_UNDERWATER ) );
+#endif
 
 
 		pJob->Release();
@@ -5514,11 +5621,17 @@ void Shader_BrushSurfaceOverride( IMatRenderContext *pRenderContext, SurfaceHand
 void R_Surface_LevelInit()
 {
 	g_BrushBatchRenderer.LevelInit();
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	MainViewOcclusion::LevelInit();
+#endif
 }
 
 
 void R_Surface_LevelShutdown()
 {
+#if defined( ENGINE_MAIN_VIEW_OCCLUSION )
+	MainViewOcclusion::LevelShutdown();
+#endif
 	CWorldRenderList::PurgeAll();
 
 #if defined(_PS3)

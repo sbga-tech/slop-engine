@@ -94,10 +94,24 @@ BEGIN_VS_SHADER_FLAGS( DX12_SSRCompute, "Screen-space reflection compute pass", 
 				native->BindComputeTexture( i, false, params[INPUT0 + i]->IsDefined() ?
 					params[INPUT0 + i]->GetTextureValue() : nullptr, InputView( pass, i, c ) );
 			TextureViewDX12 output;
-			output.firstMip = pass == ssrdx12::ReduceColor ? c.mip[1] : 0;
 			output.mipCount = 1;
-			for ( int i = 0; i < desc.outputs; ++i )
-				native->BindComputeTexture( i, true, params[OUTPUT0 + i]->GetTextureValue(), output );
+			if ( pass == ssrdx12::ReduceColor )
+			{
+				const uint32 count = static_cast<uint32>( c.scene[1] );
+				Assert( count > 0 && count <= ssrdx12::kMaxColorMipBatch );
+				auto *color = params[OUTPUT0]->GetTextureValue();
+				// The material holds one texture lease; the dispatch writes distinct subresources of that texture.
+				for ( uint32 i = 0; i < count; ++i )
+				{
+					output.firstMip = c.mip[1] + i;
+					native->BindComputeTexture( i, true, color, output );
+				}
+			}
+			else
+			{
+				for ( int i = 0; i < desc.outputs; ++i )
+					native->BindComputeTexture( i, true, params[OUTPUT0 + i]->GetTextureValue(), output );
+			}
 			native->SetComputeShaderIndex( 0 );
 			native->SetComputeShaderConstants( &c, sizeof( c ) );
 		}

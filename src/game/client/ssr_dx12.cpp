@@ -640,14 +640,24 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	{
 		PIXEVENT( context, "SSR color mips" );
 		ITexture *outputs[] = { s_Color };
-		for ( uint32 mip = 1; mip < mips; ++mip )
+		for ( uint32 mip = 1; mip < mips; )
 		{
 			c.mip[0] = mip - 1;
 			c.mip[1] = mip;
 			c.mip[2] = MAX( 1, w >> ( mip - 1 ) );
 			c.mip[3] = MAX( 1, h >> ( mip - 1 ) );
+			const int width = MAX( 1, w >> mip ), height = MAX( 1, h >> mip );
+			uint32 count = 1;
+			// A later level stays in the same 8x8 tile only when its 2x2 bins need no odd-edge texels.
+			for ( ; count < kMaxColorMipBatch && mip + count < mips; ++count )
+			{
+				if ( ( ( width | height ) >> ( count - 1 ) ) & 1 )
+					break;
+			}
+			c.scene[1] = float( count );
 			ITexture *inputs[] = { mip == 1 ? baseColor : s_Color.texture };
-			Dispatch( native, ReduceColor, c, MAX( 1, w >> mip ), MAX( 1, h >> mip ), inputs, outputs );
+			Dispatch( native, ReduceColor, c, width, height, inputs, outputs );
+			mip += count;
 		}
 	}
 	{

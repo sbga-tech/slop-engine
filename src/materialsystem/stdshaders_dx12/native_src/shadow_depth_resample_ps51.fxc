@@ -29,6 +29,13 @@ float main( float4 position : SV_Position ) : SV_Depth
 		float2 slope = min( abs( plus - z ), abs( z - minus ) );
 		return z + bias.x + bias.y * max( slope.x, slope.y );
 	}
+	// Viewmodel resampling clamps in logical chart space. Wrap each neighbor independently
+	// so a bilinear footprint crossing the clean ring seam is still continuous.
+	int2 side = int2( sourceRect.zw - sourceRect.xy ) + 1;
+	first += int2( bias.zw );
+	second += int2( bias.zw );
+	first -= int2( first > int2( sourceRect.zw ) ) * side;
+	second -= int2( second > int2( sourceRect.zw ) ) * side;
 	float top = lerp( g_Src.Load( int3( first, 0 ) ), g_Src.Load( int3( second.x, first.y, 0 ) ), weight.x );
 	float bottom = lerp( g_Src.Load( int3( first.x, second.y, 0 ) ), g_Src.Load( int3( second, 0 ) ), weight.x );
 	return lerp( top, bottom, weight.y ) + bias.x;

@@ -29,11 +29,16 @@ void main( uint3 id : SV_DispatchThreadID )
 	[branch] if ( r.valid )
 	{
 		float3 V = normalize( gSSREye.xyz - r.P );
+		float alpha = SSR_Alpha( r.roughness );
+		float a2 = alpha * alpha;
+		float NdotV = max( dot( r.N, V ), 1e-4 );
+		float viewMask = SSR_SmithG1( NdotV, a2 );
 		int2 traceSize = int2( gSSRSizes.zw );
 		int2 center = SSR_TraceTexel( r.localPixel );
 		float planeTolerance = max( gSSRTrace.y, 0.01 * r.viewDepth );
 		uint taps = gSSRResolve.x;
 		float radius = 1.0 + gSSRTrace.z * sqrt( saturate( r.roughness ) );
+		float occluderEnd = SSR_ReceiverLightDistance( r ) - gSSRForward.w;
 		float rotation = float( SSR_Hash( ( id.x * 1973u ) ^ ( id.y * 9277u ) ^ ( gSSRControl.w * 26699u ) ) & 0xffffu ) * ( 2.0 * SSR_PI / 65536.0 );
 		float3 radianceSum = 0.0;
 		float radianceWeight = 0.0, confidenceSum = 0.0, weightSum = 0.0, occlusionSum = 0.0, distanceSum = 0.0;
@@ -49,14 +54,17 @@ void main( uint3 id : SV_DispatchThreadID )
 			if ( any( texel < 0 ) || any( texel >= traceSize ) ) continue;
 			float4 ray = gRay.Load( int3( texel, 0 ) );
 			if ( ray.w == 0.0 ) continue;
-			// Queue both independent guide reads before reconstructing the tracer.
 			int2 tracer = SSR_TracePixel( texel );
-			int3 tracerScene = int3( tracer + int2( gSSRViewport.xy ), 0 );
-			float depth = gSSRSceneDepth.Load( tracerScene );
-			float2 normal = gSSRNormal.Load( tracerScene );
-			float3 tracerP = SSR_LocalToWorld( float2( tracer ) + 0.5, depth );
-			if ( abs( dot( tracerP - r.P, r.N ) ) > planeTolerance ||
-				dot( PBR_UnpackNormal( normal ), r.N ) < SSR_REUSE_NORMAL ) continue;
+			// The matching receiver already passed both guide tests; do not load and unproject it again.
+			[branch] if ( any( tracer != r.localPixel ) )
+			{
+				int3 tracerScene = int3( tracer + int2( gSSRViewport.xy ), 0 );
+				float depth = gSSRSceneDepth.Load( tracerScene );
+				float2 normal = gSSRNormal.Load( tracerScene );
+				float3 tracerP = SSR_LocalToWorld( float2( tracer ) + 0.5, depth );
+				if ( abs( dot( tracerP - r.P, r.N ) ) > planeTolerance ||
+					dot( PBR_UnpackNormal( normal ), r.N ) < SSR_REUSE_NORMAL ) continue;
+			}
 			bool hit = ray.w > 0.0;
 			float3 L = ray.xyz;
 			float hitDistance = 0.0;
@@ -66,7 +74,7 @@ void main( uint3 id : SV_DispatchThreadID )
 				hitDistance = length( toHit );
 				L = toHit / max( hitDistance, 1e-4 );
 			}
-			float weight = SSR_LobeWeight( r.N, V, L, r.roughness ) / abs( ray.w );
+			float weight = SSR_LobeWeight( r.N, V, L, a2, NdotV, viewMask ) / abs( ray.w );
 			if ( !( weight > 0.0 ) || isinf( weight ) ) continue;
 			weightSum += weight;
 			[branch] if ( hit )
@@ -81,7 +89,6 @@ void main( uint3 id : SV_DispatchThreadID )
 				// Hits within the fixture margin of the light (gSSRForward.w, twice its shadow camera's near) are its own
 				// housing, which the shadow map ignores: c8m1's fridge light sits inside the cabinet, and its shelves
 				// removed the highlight the map lets onto the floor, leaving black.
-				float occluderEnd = r.D - gSSRForward.w;
 				occlusionSum += hitWeight * ( hitDistance < occluderEnd ? 1.0 - smoothstep( 0.9 * occluderEnd, occluderEnd, hitDistance ) : 0.0 );
 				distanceSum += hitWeight * hitDistance;
 			}

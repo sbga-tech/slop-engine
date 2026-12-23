@@ -1,30 +1,26 @@
-// Reduce the HDR scene or a single filtered mip (t0) to the next mean-color mip (u0).
-// Destination size is max( 1, source >> 1 ); on an odd source axis the last bin
-// also consumes the trailing third source texel so no color is dropped.
+// Reduce HDR color to one to three mean-color mips. On an odd source axis the first level's last bin
+// consumes the trailing texel; the producer batches further levels only when they have complete 2x2 bins.
 #include "ssr_common.hlsli"
 Texture2D<float4> gSourceMip : register( t0, space0 );
-RWTexture2D<float4> gDestinationMip : register( u0, space0 );
+RWTexture2D<float4> gDestinationMip0 : register( u0, space0 );
+RWTexture2D<float4> gDestinationMip1 : register( u1, space0 );
+RWTexture2D<float4> gDestinationMip2 : register( u2, space0 );
+groupshared float4 gColorTile[8][8];
 
-[numthreads( 8, 8, 1 )]
-void main( uint3 id : SV_DispatchThreadID )
+float4 SSR_ReduceSource( uint2 destination, uint2 destinationSize, uint2 sourceSize )
 {
-	uint2 sourceSize = gSSRMip.zw;
-	uint2 destinationSize = max( sourceSize >> 1, uint2( 1, 1 ) );
-	if ( id.x >= destinationSize.x || id.y >= destinationSize.y ) return;
-	uint2 first = id.xy * 2;
+	uint2 first = destination * 2;
 	// Keep the edge rule below for odd and one-texel axes. The interior is one independent quad.
 	[branch] if ( all( first + 1 < sourceSize ) && all( first + 3 != sourceSize ) )
 	{
 		int3 p = int3( first, 0 );
-		float4 quad = gSourceMip.Load( p ) + gSourceMip.Load( p, int2( 1, 0 ) ) +
-			gSourceMip.Load( p, int2( 0, 1 ) ) + gSourceMip.Load( p, int2( 1, 1 ) );
-		gDestinationMip[id.xy] = quad * 0.25;
-		return;
+		return ( gSourceMip.Load( p ) + gSourceMip.Load( p, int2( 1, 0 ) ) +
+			gSourceMip.Load( p, int2( 0, 1 ) ) + gSourceMip.Load( p, int2( 1, 1 ) ) ) * 0.25;
 	}
 	uint2 last = min( first + 1, sourceSize - 1 );
 	// Last bin of an odd axis: three texels.
-	if ( id.x == destinationSize.x - 1 ) last.x = sourceSize.x - 1;
-	if ( id.y == destinationSize.y - 1 ) last.y = sourceSize.y - 1;
+	if ( destination.x == destinationSize.x - 1 ) last.x = sourceSize.x - 1;
+	if ( destination.y == destinationSize.y - 1 ) last.y = sourceSize.y - 1;
 	float4 sum = 0.0;
 	float count = 0.0;
 	[loop] for ( uint y = first.y; y <= last.y; ++y )
@@ -35,5 +31,45 @@ void main( uint3 id : SV_DispatchThreadID )
 			count += 1.0;
 		}
 	}
-	gDestinationMip[id.xy] = sum / count;
+	return sum / count;
+}
+
+float4 SSR_ReduceTile( uint2 p, uint stride )
+{
+	return ( gColorTile[p.y][p.x] + gColorTile[p.y][p.x + stride] +
+		gColorTile[p.y + stride][p.x] + gColorTile[p.y + stride][p.x + stride] ) * 0.25;
+}
+
+[numthreads( 8, 8, 1 )]
+void main( uint3 id : SV_DispatchThreadID, uint3 thread : SV_GroupThreadID )
+{
+	uint2 sourceSize = gSSRMip.zw;
+	uint2 size = max( sourceSize >> 1, uint2( 1, 1 ) );
+	uint count = uint( gSSRScene.y );
+	bool valid = all( id.xy < size );
+	float4 color = 0.0;
+	[branch] if ( valid )
+	{
+		color = SSR_ReduceSource( id.xy, size, sourceSize );
+		gDestinationMip0[id.xy] = color;
+	}
+	// Unlike the viewport bounds, the batch count is uniform. All threads must reach the barriers.
+	if ( count < 2u )
+		return;
+	uint2 p = thread.xy;
+	// Round exactly as if the next level loaded the RGBA16F UAV through an SRV.
+	gColorTile[p.y][p.x] = f16tof32( f32tof16( color ) );
+	GroupMemoryBarrierWithGroupSync();
+	if ( valid && all( ( p & 1u ) == 0u ) )
+	{
+		float4 mip = SSR_ReduceTile( p, 1u );
+		gDestinationMip1[id.xy >> 1] = mip;
+		if ( count == 3u )
+			gColorTile[p.y][p.x] = f16tof32( f32tof16( mip ) );
+	}
+	if ( count < 3u )
+		return;
+	GroupMemoryBarrierWithGroupSync();
+	if ( valid && all( ( p & 3u ) == 0u ) )
+		gDestinationMip2[id.xy >> 2] = SSR_ReduceTile( p, 2u );
 }

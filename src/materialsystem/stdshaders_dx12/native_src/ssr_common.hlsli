@@ -37,7 +37,7 @@ cbuffer DX12SSR : register( b0, space1 )
 	float4 gSSRTemporal;                    // history valid (0/1), max history frames (rough lobes), scene width, scene height
 	uint4 gSSRResolve;                      // resolve neighbour taps, motion vectors valid (0/1), reduced trace grid (0/1), resolution scale float bits
 	float4 gSSRAmbient;                     // AO term uv per local pixel x, y, value scale, valid (0/1) (trace)
-	float4 gSSRScene;                       // x = LINEAR_LIGHT_SCALE of the scene: radiance * x = scene units
+	float4 gSSRScene;                       // x = linear light scale, y = number of output levels in a color mip dispatch
 };
 
 static const float SSR_DEPTH_FAR = 1e30; // view-depth value of a clear (sky) pixel
@@ -237,15 +237,13 @@ bool SSR_SampleReflection( float3 N, float3 V, float roughness, float2 u, out fl
 // The receiver's specular lobe toward L without Fresnel (F and the split-sum scale live in K):
 // D * G1(V) * G1(L) / ( 4 N.V ), the BRDF times N.L. Its ratio to SSR_SampleReflection's pdf for the receiver's own
 // sample is G1(L).
-float SSR_LobeWeight( float3 N, float3 V, float3 L, float roughness )
+float SSR_LobeWeight( float3 N, float3 V, float3 L, float a2, float NdotV, float viewMask )
 {
 	float NdotL = dot( N, L );
-	float NdotV = max( dot( N, V ), 1e-4 );
-	float alpha = SSR_Alpha( roughness );
-	float a2 = alpha * alpha;
+	[branch] if ( NdotL <= 0.0 )
+		return 0.0;
 	float NdotH = saturate( dot( N, normalize( V + L ) ) );
-	float lobe = SSR_GGXD( NdotH, a2 ) * SSR_SmithG1( NdotV, a2 ) * SSR_SmithG1( max( NdotL, 0.0 ), a2 ) / ( 4.0 * NdotV );
-	return NdotL > 0.0 ? lobe : 0.0;
+	return SSR_GGXD( NdotH, a2 ) * viewMask * SSR_SmithG1( NdotL, a2 ) / ( 4.0 * NdotV );
 }
 
 #if defined( SSR_REFLECTION_REGISTER )
@@ -259,10 +257,10 @@ struct SSRReceiver
 	float3 P;
 	float3 N;
 	float roughness;
-	float3 K;
-	float3 E;
-	float3 S;
-	float D;
+	float3 F0;
+	uint3 reflectionWord;
+	float4 handover;
+	float visibility;
 };
 
 SSRReceiver SSR_LoadReceiver( int2 localPixel )
@@ -285,29 +283,48 @@ SSRReceiver SSR_LoadReceiver( int2 localPixel )
 		r.N = PBR_UnpackNormal( gSSRNormal.Load( scenePixel ) );
 		float4 spec = gSSRSpec.Load( scenePixel );
 		r.roughness = spec.a;
-		// S and T already contain their independent adaptive weights. Use the unmodified scene
-		// response so adding a hit and removing the corresponding cube term fade together.
-		float3 V = normalize( gSSREye.xyz - r.P );
-		float NdotV = max( dot( r.N, V ), 1e-4 );
-		float3 mask = PBR_UnpackReflectionMask( word );
-		float3 response = ( word.z & PBR_MASK_UNIT ) != 0u ? mask :
-			mask * PBR_EnvBRDF( spec.rgb, r.roughness, NdotV );
-		float transmission;
-		PBR_UnpackSsrHandover( handover, r.S, r.D, transmission );
-		// Match the destination factor already applied to both kinds of specular in the captured scene.
-		r.S *= reflection.a;
-		r.K = response * ( transmission * reflection.a );
-		r.E = gSSREnvironment.Load( scenePixel ).rgb * r.K * gSSRScene.x;
+		r.F0 = spec.rgb;
+		r.reflectionWord = word;
+		r.handover = handover;
+		r.visibility = reflection.a;
 		r.valid = r.viewDepth > 0.0;
 	}
 	return r;
 }
 
+float SSR_ReceiverLightDistance( SSRReceiver r )
+{
+	float3 specular;
+	float distance, transmission;
+	PBR_UnpackSsrHandover( r.handover, specular, distance, transmission );
+	return distance;
+}
+
+// Build the environment and direct specular terms only if the pass will apply a color correction.
+void SSR_ReceiverResponse( SSRReceiver r, out float3 K, out float3 E, out float3 S, out float D )
+{
+	float3 V = normalize( gSSREye.xyz - r.P );
+	float NdotV = max( dot( r.N, V ), 1e-4 );
+	float3 mask = PBR_UnpackReflectionMask( r.reflectionWord );
+	float3 response = ( r.reflectionWord.z & PBR_MASK_UNIT ) != 0u ? mask :
+		mask * PBR_EnvBRDF( r.F0, r.roughness, NdotV );
+	float transmission;
+	PBR_UnpackSsrHandover( r.handover, S, D, transmission );
+	// S and T contain independent adaptive weights; match the capture's destination factor for both.
+	S *= r.visibility;
+	K = response * ( transmission * r.visibility );
+	int3 scenePixel = int3( r.localPixel + int2( gSSRViewport.xy ), 0 );
+	E = gSSREnvironment.Load( scenePixel ).rgb * K * gSSRScene.x;
+}
+
 float3 SSR_RawHitCorrection( SSRReceiver r, float3 color, float confidence, float hitDistance )
 {
-	float end = r.D - gSSRForward.w;
+	float3 K, E, S;
+	float D;
+	SSR_ReceiverResponse( r, K, E, S, D );
+	float end = D - gSSRForward.w;
 	float occlusion = hitDistance < end ? 1.0 - smoothstep( 0.9 * end, end, hitDistance ) : 0.0;
-	return confidence * ( color * r.K - r.E - occlusion * r.S );
+	return confidence * ( color * K - E - occlusion * S );
 }
 float3 SSR_DebugColor( SSRReceiver r, float confidence )
 {

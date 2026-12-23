@@ -2,17 +2,41 @@
 // level (gSrc2) plus the current downsample level (gSrc) when p0 is nonzero. Every level therefore holds the sum of
 // itself and all coarser levels, and the composite averages the levels it reads from mip 1. p0 is 0 for the fine mips
 // a lower bloom quality dropped: they only carry the coarser sum up.
+// STATIC: "TILED" "0..1"
 #include "postfx_common.hlsli"
 
+#if TILED
+// With exact 2:1 extents, neighboring output pixels reuse taps two pixels apart.
+// Cache hardware samples (not source texels), preserving the bilinear clamp at the boundary.
+static const uint kTilePitch = 12;
+groupshared float3 gTentTile[kTilePitch * kTilePitch];
+#endif
+
 [numthreads( 8, 8, 1 )]
+#if TILED
+void main( uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID,
+	uint index : SV_GroupIndex )
+#else
 void main( uint3 id : SV_DispatchThreadID )
+#endif
 {
+#if TILED
+	for ( uint i = index; i < kTilePitch * kTilePitch; i += 64 )
+	{
+		int2 p = int2( group.xy ) * 8 + int2( i % kTilePitch, i / kTilePitch ) - 2;
+		float2 sampleUv = ( p + 0.5 ) / float2( dstWidth, dstHeight );
+		gTentTile[i] = gSrc2.SampleLevel( gLinearClamp, sampleUv, 0 ).rgb;
+	}
+	GroupMemoryBarrierWithGroupSync();
+#endif
 	if ( id.x >= dstWidth || id.y >= dstHeight )
 		return;
 	float2 uv = DstUv( id.xy );
+#if !TILED
 	float2 previousSize;
 	gSrc2.GetDimensions( previousSize.x, previousSize.y );
 	float2 previousTexel = 1.0 / previousSize;
+#endif
 	float3 c = 0;
 	[unroll]
 	for ( int y = -1; y <= 1; ++y )
@@ -21,7 +45,12 @@ void main( uint3 id : SV_DispatchThreadID )
 		for ( int x = -1; x <= 1; ++x )
 		{
 			float weight = ( 2 - abs( x ) ) * ( 2 - abs( y ) ) / 16.0;
+#if TILED
+			uint2 p = lane.xy + uint2( 2 * ( x + 1 ), 2 * ( y + 1 ) );
+			c += weight * gTentTile[p.y * kTilePitch + p.x];
+#else
 			c += weight * gSrc2.SampleLevel( gLinearClamp, uv + float2( x, y ) * previousTexel, 0 ).rgb;
+#endif
 		}
 	}
 	[branch] if ( p0 != 0 )

@@ -31,6 +31,7 @@ $Configuration
 		$PreprocessorDefinitions	"$BASE;DEDICATED;SWDS;NO_BINK" [$DEDICATED]
 		$PreprocessorDefinitions	"$BASE;ALLOW_TEXT_MODE=1" [$CSTRIKE_TRUNK_BUILD||$CSTRIKE_STAGING_BUILD]
 		$PreprocessorDefinitions	"$BASE;SOURCE2_PANORAMA_FIXME;SOURCE2_PANORAMA" [$PANORAMA_ENABLE]
+		$PreprocessorDefinitions	"$BASE;ENGINE_MAIN_VIEW_OCCLUSION" [$WIN64 && !$DEDICATED]
 	}
 
 	$Compiler [$WIN32] // This is already enabled for WIN64.
@@ -185,6 +186,7 @@ $Project $EPROJ
 				"$ESRCDIR\gl_matsysiface.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\gl_rlight.cpp"			[!$DEDICATED]\
 				"$ESRCDIR\gl_rmain.cpp"				[!$DEDICATED]\
+				"$ESRCDIR\main_view_occlusion.cpp"	[$WIN64 && !$DEDICATED]\
 				"$ESRCDIR\gl_rmisc.cpp"				[!$DEDICATED]\
 				"$ESRCDIR\gl_screen.cpp"			[!$DEDICATED]\
 				"$ESRCDIR\gl_warp.cpp"				[!$DEDICATED]\
@@ -206,6 +208,32 @@ $Project $EPROJ
 					$Create/UsePCHThroughFile		"render_pch.h"					[!$POSIX && !$PS3]
 					$Create/UsePCHThroughFile		$ESRCDIR/render_pch.h			[$POSIX && !$PS3]
 					$PrecompiledHeaderFile			"$(IntDir)/render_pch.pch"		[!$PS3]
+				}
+			}
+		}
+	}
+
+	$Folder "Masked Occlusion Culling" [$WIN64 && !$DEDICATED]
+	{
+		$File	"$SRCDIR\thirdparty\masked_occlusion_culling\MaskedOcclusionCulling.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\masked_occlusion_culling\MaskedOcclusionCullingAVX2.cpp" \
+				"$SRCDIR\thirdparty\masked_occlusion_culling\MaskedOcclusionCullingAVX512.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$AdditionalOptions				"$BASE /arch:AVX2"
 				}
 			}
 		}
@@ -974,6 +1002,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\host_phonehome.h"
 		$File	"$SRCDIR\public\mathlib\IceKey.H"
 		$File	"$ESRCDIR\IOcclusionSystem.h"
+		$File	"$ESRCDIR\main_view_occlusion.h" [$WIN64 && !$DEDICATED]
 		$File	"$ESRCDIR\ithread.h"
 		$File	"$ESRCDIR\ModelInfo.h"
 		$File	"$SRCDIR\public\mathlib\polyhedron.h"

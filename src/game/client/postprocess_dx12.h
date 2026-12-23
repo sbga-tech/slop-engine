@@ -20,6 +20,13 @@ struct PostGradeDX12_t
 	ITexture *pVignette;
 };
 
+struct PostSharpenDX12_t
+{
+	bool allowFusion = false; // A spatial grade needs the already sharpened texture.
+	ITexture *pSource = nullptr;
+	float params[4] = {}; // attenuation in stops, linear normalization scale, inverse size
+};
+
 bool PostProcessDX12_CanFuseGrade( int x, int y, int w, int h, float flBloomScale );
 bool PostProcessDX12_HasDOFInput();
 void PostProcessDX12_PrepareDOFInput( IMatRenderContext *ctx, ITexture *full, int x, int y, int w, int h, float nearZ, float farZ );
@@ -31,10 +38,12 @@ void PostProcessDX12_Shutdown();
 bool PostProcessDX12_Active();
 bool PostProcessDX12_BodycamActive();
 void PostProcessDX12_SubmitFrameConfig();
-// True when the separate engine grade can read its input directly from the frame copy.
+// True if the existing frame copy contains the grade input. A private SDR texture or
+// fused sharpen is handed to the grade through pSharpenGrade instead.
 bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale,
 	bool bColorCorrection, float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled,
-	const PostGradeDX12_t *pGrade, ITexture *pFrameCopy, bool bExposureValid, bool bDirectGrade );
+	const PostGradeDX12_t *pGrade, ITexture *pFrameCopy, bool bExposureValid, bool bDirectGrade,
+	PostSharpenDX12_t *pSharpenGrade );
 int PostProcessDX12_Status();
 
 #endif
