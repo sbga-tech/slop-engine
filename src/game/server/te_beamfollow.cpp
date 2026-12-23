@@ -13,6 +13,7 @@
 #include "cbase.h"
 #include "basetempentity.h"
 #include "te_basebeam.h"
+#include "beam_shared.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -93,7 +94,7 @@ void TE_BeamFollow( IRecipientFilter& filter, float delay,
 	int iEntIndex, int modelIndex, int haloIndex, float life, float width, float endWidth, 
 	float fadeLength,float r, float g, float b, float a )
 {
-	g_TEBeamFollow.m_iEntIndex		= (iEntIndex & 0x0FFF) | ((1 & 0xF)<<12);
+	g_TEBeamFollow.m_iEntIndex		= BEAMENT_PACK( iEntIndex, 1 );
 	g_TEBeamFollow.m_nModelIndex	= modelIndex;
 	g_TEBeamFollow.m_nHaloIndex		= haloIndex;
 	g_TEBeamFollow.m_nStartFrame	= 0;

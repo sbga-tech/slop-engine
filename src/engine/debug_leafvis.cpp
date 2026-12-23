@@ -654,7 +654,7 @@ void LeafVisDraw( void )
 			leafIndex = pAmbient->firstAmbientSample;
 			pAmbient = &host_state.worldbrush->m_pLeafAmbient[leafIndex];
 		}
-		for ( int i = 0; i < pAmbient->ambientSampleCount; i++ )
+		for ( int i = 0; i < (int)pAmbient->ambientSampleCount; i++ )
 		{
 			IMesh *pMesh = pRenderContext->GetDynamicMesh( );
 			CMeshBuilder meshBuilder;

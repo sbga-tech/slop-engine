@@ -1000,7 +1000,7 @@ struct texturegen_t
 void BuildMSurfaceVertexArraysTextureOnly( worldbrushdata_t *pBrushData, SurfaceHandle_t surfID, CMeshBuilder &builder )
 {
 	int vertCount = MSurf_VertCount(surfID);
-	unsigned short *pVertIndex = &pBrushData->vertindices[MSurf_FirstVertIndex( surfID )];
+	const unsigned int *pVertIndex = &pBrushData->vertindices[MSurf_FirstVertIndex( surfID )];
 	for ( int i = 0; i < vertCount; i++ )
 	{
 		// world-space vertex
@@ -2191,7 +2191,7 @@ static void Shader_WorldZFillSurfChain_Single( SurfaceHandle_t surfaceHandle, CM
 	
 	int nSurfTriangleCount = MSurf_VertCount( surfaceHandle ) - 2;
 
-	unsigned short *pVertIndex = &(host_state.worldbrush->vertindices[MSurf_FirstVertIndex( surfaceHandle )]);
+	const unsigned int *pVertIndex = &(host_state.worldbrush->vertindices[MSurf_FirstVertIndex( surfaceHandle )]);
 
 	// add surface to this batch
 	if ( SurfaceHasPrims(surfaceHandle) )

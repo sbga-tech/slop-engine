@@ -122,7 +122,7 @@ int CRescaleGeometry::FindOrAddEdge( int v1, int v2, int face )
 	for ( int i = 0; i < candidates.Count(); ++i )
 	{
 		const int edge = candidates[i];
-		if ( dedges[edge].v[0] == v2 && dedges[edge].v[1] == v1 && m_EdgeSecondFace[edge] < 0 )
+		if ( (int)dedges[edge].v[0] == v2 && (int)dedges[edge].v[1] == v1 && m_EdgeSecondFace[edge] < 0 )
 		{
 			m_EdgeSecondFace[edge] = face;
 			return -edge;
@@ -133,8 +133,8 @@ int CRescaleGeometry::FindOrAddEdge( int v1, int v2, int face )
 		return 0;
 	}
 	const int edge = numedges++;
-	dedges[edge].v[0] = (unsigned short)v1;
-	dedges[edge].v[1] = (unsigned short)v2;
+	dedges[edge].v[0] = v1;
+	dedges[edge].v[1] = v2;
 	m_EdgeSecondFace.AddToTail( -1 );
 	m_VertexEdges[v1].AddToTail( edge );
 	return edge;
@@ -632,8 +632,8 @@ bool ReSTIR_RescaleLightmaps( const ReSTIROptions &options )
 			dleaf_t &leaf = dleafs[i];
 			const int first = leafFaces.Count();
 			RemapFaceList( dleaffaces + leaf.firstleafface, leaf.numleaffaces, newFirst, newCount, leafFaces );
-			leaf.firstleafface = (unsigned short)first;
-			leaf.numleaffaces = (unsigned short)( leafFaces.Count() - first );
+			leaf.firstleafface = first;
+			leaf.numleaffaces = leafFaces.Count() - first;
 		}
 		if ( leafFaces.Count() > MAX_MAP_LEAFFACES )
 		{

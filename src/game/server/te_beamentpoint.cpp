@@ -13,6 +13,7 @@
 #include "cbase.h"
 #include "basetempentity.h"
 #include "te_basebeam.h"
+#include "beam_shared.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -130,8 +131,8 @@ void TE_BeamEntPoint( IRecipientFilter& filter, float delay,
 	int modelindex, int haloindex, int startframe, int framerate,
 	float life, float width, float endWidth, int fadeLength, float amplitude, int r, int g, int b, int a, int speed )
 {
-	g_TEBeamEntPoint.m_nStartEntity = (nStartEntity > 0) ? (nStartEntity & 0x0FFF) | ((1 & 0xF)<<12) : 0;
-	g_TEBeamEntPoint.m_nEndEntity	= (nEndEntity > 0) ? (nEndEntity & 0x0FFF) | ((1 & 0xF)<<12) : 0;
+	g_TEBeamEntPoint.m_nStartEntity = (nStartEntity > 0) ? BEAMENT_PACK( nStartEntity, 1 ) : 0;
+	g_TEBeamEntPoint.m_nEndEntity	= (nEndEntity > 0) ? BEAMENT_PACK( nEndEntity, 1 ) : 0;
 	g_TEBeamEntPoint.m_vecStartPoint = start ? *start : vec3_origin;
 	g_TEBeamEntPoint.m_vecEndPoint	= end ? *end : vec3_origin;
 	g_TEBeamEntPoint.m_nModelIndex	= modelindex;

@@ -89,7 +89,8 @@ VmtCaps CurrentVmtCaps()
 	const ConVarRef lowFill( "mat_reduceparticles", true );
 	return { hw.GetDXSupportLevel(), gpuLevel.IsValid() ? gpuLevel.GetInt() : 3,
 	    hw.GetDXSupportLevel() >= 92, hw.GetHDRType() != HDR_TYPE_NONE,
-	    hw.UsesSRGBCorrectBlending(), lowFill.IsValid() && lowFill.GetBool() };
+	    hw.UsesSRGBCorrectBlending(), lowFill.IsValid() && lowFill.GetBool(),
+	    MaterialSystem().InEditorMode() || !g_pShaderDevice->IsUsingGraphics() };
 }
 
 bool MatchesReloadFilter( const char *name, const char *filter )

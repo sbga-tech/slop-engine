@@ -84,7 +84,7 @@ void ScratchPad_DrawWorld( IScratchPad3D *pPad, bool bDrawFaceNumbers, const CSP
 		if ( l->contents & CONTENTS_DETAIL )
 			continue;
 			
-		for ( int z=0; z < l->numleaffaces; z++ )
+		for ( int z=0; z < (int)l->numleaffaces; z++ )
 		{
 			int iFace = dleaffaces[l->firstleafface+z];
 			dface_t *f = &dfaces[iFace];

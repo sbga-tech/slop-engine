@@ -57,12 +57,12 @@
 
 #if !defined( BSP_USE_LESS_MEMORY )
 // Common limits
-// leaffaces, leafbrushes, planes, and verts are still bounded by
+// leafbrushes, planes, faces, nodes and leafs are still bounded by
 // 16 bit short limits
-#define	MAX_MAP_MODELS					1024
-#define	MAX_MAP_BRUSHES					8192
-#define	MAX_MAP_ENTITIES				20480 // bumped from 16384
-#define	MAX_MAP_TEXINFO					12288
+#define	MAX_MAP_MODELS					2048 // brush models share the MAX_MODELS precache table with studio models
+#define	MAX_MAP_BRUSHES					32768
+#define	MAX_MAP_ENTITIES				32768
+#define	MAX_MAP_TEXINFO					24576 // leaves cubemap clones room below MAX_MAP_TEXINFO_RUNTIME
 #define MAX_MAP_TEXDATA					4096 //bumped from 2048
 #define MAX_MAP_DISPINFO				32768
 #define MAX_MAP_DISP_VERTS				( MAX_MAP_DISPINFO * ((1<<MAX_MAP_DISP_POWER)+1) * ((1<<MAX_MAP_DISP_POWER)+1) )
@@ -77,31 +77,31 @@
 #define	MAX_MAP_NODES					65536
 #define	MAX_MAP_BRUSHSIDES				(MAX_MAP_BRUSHES * 10) // used to be fixed at 65536 
 #define	MAX_MAP_LEAFS					65536
-#define	MAX_MAP_VERTS					65536
+#define	MAX_MAP_VERTS					262144 // past 65536 needs LUMP_EDGES_VERSION
 #define MAX_MAP_VERTNORMALS				256000
-#define MAX_MAP_VERTNORMALINDICES		256000
+#define MAX_MAP_VERTNORMALINDICES		1024000
 #define	MAX_MAP_FACES					65536
-#define	MAX_MAP_LEAFFACES				65536
+#define	MAX_MAP_LEAFFACES				262144 // past 65536 needs LUMP_LEAFS_VERSION
 #define	MAX_MAP_LEAFBRUSHES 			65536
 #define	MAX_MAP_PORTALS					65536
 #define MAX_MAP_CLUSTERS				65536
 #define MAX_MAP_LEAFWATERDATA			32768
 #define MAX_MAP_PORTALVERTS				128000
-#define	MAX_MAP_EDGES					256000
-#define	MAX_MAP_SURFEDGES				512000
-#define	MAX_MAP_LIGHTING				0x1000000
+#define	MAX_MAP_EDGES					1024000
+#define	MAX_MAP_SURFEDGES				2048000
+#define	MAX_MAP_LIGHTING				0x4000000
 #define	MAX_MAP_VISIBILITY				0x1000000			// increased BSPVERSION 7
 #define	MAX_MAP_TEXTURES				1024
 #define MAX_MAP_WORLDLIGHTS				8192
 #define MAX_MAP_CUBEMAPSAMPLES			1024
-#define MAX_MAP_OVERLAYS				1024 
+#define MAX_MAP_OVERLAYS				4096
 #define MAX_MAP_WATEROVERLAYS			16384
 #define MAX_MAP_TEXDATA_STRING_DATA		256000
 #define MAX_MAP_TEXDATA_STRING_TABLE	65536
 // this is stuff for trilist/tristrips, etc.
 #define MAX_MAP_PRIMITIVES				32768
 #define MAX_MAP_PRIMVERTS				65536
-#define MAX_MAP_PRIMINDICES				65536
+#define MAX_MAP_PRIMINDICES				262144 // past 65536 needs LUMP_PRIMITIVES_VERSION
 
 #else
 
@@ -373,9 +373,15 @@ enum
 	LUMP_LIGHTING_VERSION          = 1,
 	LUMP_FACES_VERSION             = 1,
 	LUMP_OCCLUSION_VERSION         = 2,
-	LUMP_LEAFS_VERSION			   = 1,
+	LUMP_LEAFS_VERSION			   = 2,		// written only past 65536 leaffaces, otherwise 1 as in retail
 	LUMP_LEAF_AMBIENT_LIGHTING_VERSION = 1,
-	LUMP_WORLDLIGHTS_VERSION	   = 1
+	LUMP_WORLDLIGHTS_VERSION	   = 1,
+
+	// 32-bit indices. The compilers write these only for a map that overflows the retail 16-bit records, so every
+	// other map keeps the retail layout. Any other version of these lumps holds the *_version0_t records.
+	LUMP_EDGES_VERSION			   = 1,
+	LUMP_PRIMITIVES_VERSION		   = 1,
+	LUMP_LEAF_AMBIENT_INDEX_VERSION = 1
 };
 
 
@@ -802,11 +808,30 @@ public:
 
 // note that edge 0 is never used, because negative edge nums are used for
 // counterclockwise use of the edge in a face
-struct dedge_t
+struct dedge_version0_t
 {
 	DECLARE_BYTESWAP_DATADESC();
 	unsigned short	v[2];		// vertex numbers
 };
+
+// version 1
+struct dedge_t
+{
+	DECLARE_BYTESWAP_DATADESC();
+	unsigned int	v[2];		// vertex numbers
+};
+
+inline int EdgeLumpRecordSize( int nLumpVersion )
+{
+	return nLumpVersion == LUMP_EDGES_VERSION ? sizeof( dedge_t ) : sizeof( dedge_version0_t );
+}
+
+// Vertex iEnd (0 or 1) of an edge in a raw LUMP_EDGES of either version.
+inline unsigned int EdgeLumpVertex( const void *pLump, int nLumpVersion, int iEdge, int iEnd )
+{
+	return nLumpVersion == LUMP_EDGES_VERSION ? static_cast<const dedge_t *>( pLump )[iEdge].v[iEnd]
+											  : static_cast<const dedge_version0_t *>( pLump )[iEdge].v[iEnd];
+}
 
 #define	MAXLIGHTMAPS	4
 
@@ -816,7 +841,7 @@ enum dprimitive_type
 	PRIM_TRISTRIP=1,
 };
 
-struct dprimitive_t
+struct dprimitive_version0_t
 {
 	DECLARE_BYTESWAP_DATADESC();
 	unsigned char type;
@@ -824,6 +849,17 @@ struct dprimitive_t
 	unsigned short	indexCount;
 	unsigned short	firstVert;
 	unsigned short	vertCount;
+};
+
+// version 1
+struct dprimitive_t
+{
+	DECLARE_BYTESWAP_DATADESC();
+	unsigned int	type;
+	unsigned int	firstIndex;
+	unsigned int	indexCount;
+	unsigned int	firstVert;
+	unsigned int	vertCount;
 };
 
 struct dprimvert_t
@@ -965,7 +1001,7 @@ struct dleaf_version_0_t
 };
 
 // version 1
-struct dleaf_t
+struct dleaf_version_1_t
 {
 	DECLARE_BYTESWAP_DATADESC();
 	int				contents;			// OR of all brushes (not needed?)
@@ -991,6 +1027,31 @@ struct dleaf_t
 	// Precaculated light info for entities.
 //	CompressedLightCube m_AmbientLighting;
 };
+
+// version 2: a map can hold more than 64k leaffaces
+struct dleaf_t
+{
+	DECLARE_BYTESWAP_DATADESC();
+	int				contents;			// OR of all brushes (not needed?)
+
+	short			cluster;
+
+	BEGIN_BITFIELD( bf );
+	short			area:9;
+	short			flags:7;			// Per leaf flags.
+	END_BITFIELD();
+
+	short			mins[3];			// for frustum culling
+	short			maxs[3];
+
+	unsigned int	firstleafface;
+	unsigned int	numleaffaces;
+
+	unsigned short	firstleafbrush;
+	unsigned short	numleafbrushes;
+	short			leafWaterDataID; // -1 for not in water
+	short			unused;
+};
 #pragma warning( default:4201 )	// C4201: nonstandard extension used: nameless struct/union
 #if defined( _X360 )
 #pragma bitfield_order( pop )
@@ -1012,12 +1073,21 @@ struct dleafambientlighting_t
 	byte pad;	// unused
 };
 
-struct dleafambientindex_t
+struct dleafambientindex_version0_t
 {
 	DECLARE_BYTESWAP_DATADESC();
 
 	unsigned short ambientSampleCount;
 	unsigned short firstAmbientSample;
+};
+
+// version 1
+struct dleafambientindex_t
+{
+	DECLARE_BYTESWAP_DATADESC();
+
+	unsigned int ambientSampleCount;
+	unsigned int firstAmbientSample;
 };
 
 struct dbrushside_t

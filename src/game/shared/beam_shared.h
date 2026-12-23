@@ -448,11 +448,12 @@ bool IsStaticPointEntity( CBaseEntity *pEnt );
 #define BEAM_CREATE_PREDICTABLE_PERSIST( name, width, player ) \
 	CBeam::BeamCreatePredictable( __FILE__, __LINE__, true, name, width, player )
 
-// Start/End Entity is encoded as 12 bits of entity index, and 4 bits of attachment (4:12)
-#define BEAMENT_ENTITY(x)		((x)&0xFFF)
-#define BEAMENT_ATTACHMENT(x)	(((x)>>12)&0xF)
+// Start/End Entity is encoded as the entity index in the low MAX_EDICT_BITS bits and 4 bits of attachment above it
+#define BEAMENT_ENTITY(x)		((x)&(MAX_EDICTS-1))
+#define BEAMENT_ATTACHMENT(x)	(((x)>>MAX_EDICT_BITS)&0xF)
+#define BEAMENT_PACK( entity, attachment )	( BEAMENT_ENTITY( entity ) | ( ( ( attachment ) & 0xF ) << MAX_EDICT_BITS ) )
 
-enum { BEAMENT_PACKED_BITS = 12 + 4 };
+enum { BEAMENT_PACKED_BITS = MAX_EDICT_BITS + 4 };
 static_assert( BEAMENT_ENTITY( MAX_EDICTS - 1 ) == MAX_EDICTS - 1, "Beam endpoints must represent every edict" );
 
 

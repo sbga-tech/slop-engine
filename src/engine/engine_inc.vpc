@@ -1240,6 +1240,24 @@ $Project $EPROJ
 		$File	"$ESRCDIR\bsplog.cpp"
 	}
 	
+	$Folder "zstd"
+	{
+		$File "$SRCDIR\thirdparty\zstd\zstd.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$CompileAs "Compile as C Code (/TC)"
+					$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+					$AdditionalOptions "/std:c11"
+					// C reads the \u of \utils in the PROJECTDIR define as a universal character name.
+					$DisableSpecificWarnings "$BASE;4429"
+				}
+			}
+		}
+	}
+
 	$Folder "Protobuf Files"
 	{
 

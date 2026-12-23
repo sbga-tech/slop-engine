@@ -89,7 +89,8 @@ void GeometryIdentities(ModeStorage &m)
     Identity(m,2,dtexdata,numtexdata*sizeof(dtexdata_t));
     Identity(m,3,dvertexes,numvertexes*sizeof(dvertex_t));
     Identity(m,6,texinfo.Base(),texinfo.Count()*sizeof(texinfo_t));
-    Identity(m,12,dedges,numedges*sizeof(dedge_t));
+    CUtlVector<byte> edges; const int edgesVersion = EncodeEdgeLump(edges);
+    Identity(m,12,edges.Base(),edges.Count(),edgesVersion);
     Identity(m,13,dsurfedges,numsurfedges*sizeof(int));
     Identity(m,14,dmodels,nummodels*sizeof(dmodel_t));
     Identity(m,26,g_dispinfo.Base(),g_dispinfo.Count()*sizeof(ddispinfo_t));

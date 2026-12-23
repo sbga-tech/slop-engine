@@ -350,7 +350,7 @@ namespace
 			const dleafambientindex_t &index = indices[i];
 			if ( index.ambientSampleCount == 0 )
 			{
-				if ( indices.Count() && index.firstAmbientSample >= (unsigned short)indices.Count() )
+				if ( indices.Count() && index.firstAmbientSample >= (unsigned int)indices.Count() )
 				{
 					Warning( "ReSTIR: %s leaf %d fallback index %u is invalid\n", label, i, index.firstAmbientSample );
 					return false;

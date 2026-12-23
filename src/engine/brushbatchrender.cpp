@@ -331,7 +331,7 @@ void CBrushBatchRender::ClearRenderHandles( void )
 {
 	for ( int iBrush = 1 ; iBrush < host_state.worldbrush->numsubmodels ; ++iBrush )
 	{
-		char szBrushModel[5]; // inline model names "*1", "*2" etc
+		char szBrushModel[16]; // inline model names "*1", "*2" etc
 		Q_snprintf( szBrushModel, sizeof( szBrushModel ), "*%i", iBrush );
 		model_t *pModel = modelloader->GetModelForName( szBrushModel, IModelLoader::FMODELLOADER_SERVER );	
 		if ( pModel )

@@ -54,7 +54,7 @@ struct mvertex_t
 // !!! if this is changed, it must be changed in asm_draw.h too !!!
 struct medge_t
 {
-	unsigned short	v[2];
+	unsigned int	v[2];
 //	unsigned int	cachededgeoffset;
 };
 
@@ -129,7 +129,7 @@ public:
 	short		cluster;
 	short		leafWaterDataID;
 
-	unsigned short		firstmarksurface;
+	unsigned int		firstmarksurface;
 	unsigned short		nummarksurfaces;
 
 	short		nummarknodesurfaces;
@@ -186,9 +186,9 @@ struct mmodel_t
 struct mprimitive_t
 {
 	int	type;
-	unsigned short	firstIndex;
+	unsigned int	firstIndex;
 	unsigned short	indexCount;
-	unsigned short	firstVert;
+	unsigned int	firstVert;
 	unsigned short	vertCount;
 };
 
@@ -291,7 +291,7 @@ struct worldbrushdata_t
 	dfacebrushlist_t *m_pSurfaceBrushList;
 
 	int			numvertindices;
-	unsigned short *vertindices;
+	unsigned int *vertindices;
 
 	int nummarksurfaces;
 	SurfaceHandle_t *marksurfaces;

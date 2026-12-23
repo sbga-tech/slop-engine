@@ -724,7 +724,7 @@ CShadowCameraPvs g_CameraPvs;
 // Sun sky clip (shadow_sky_clip.hlsli): the map's sky faces, read once at admission, keyed by sealed region
 // (areas joined through their area portals) so a 3D-skybox room's sky never clips the main map. The entry
 // subset (faces the sun ray crosses INTO playable space) is selected for the admitted sun travel.
-struct SunSkyLeaf_t { short area; unsigned short firstFace, faceCount; bool solid; };
+struct SunSkyLeaf_t { short area; bool solid; int firstFace, faceCount; };
 struct SunSkyFace_t { Vector normal; int firstVertex, vertexCount, region; };
 struct SunSkyMesh_t
 {
@@ -1011,6 +1011,12 @@ bool ReadCameraPvs( CShadowBspFile &file, const ShadowMapBspLumpInfo *lumps )
 		if ( !ReadShadowPvsLump(file,leaves,MAX_MAP_LEAFS,records) ) return false;
 		UnpackLeaves(records);
 	}
+	else if ( leaves.version==1 )
+	{
+		CUtlVector<dleaf_version_1_t> records;
+		if ( !ReadShadowPvsLump(file,leaves,MAX_MAP_LEAFS,records) ) return false;
+		UnpackLeaves(records);
+	}
 	else if ( leaves.version==LUMP_LEAFS_VERSION )
 	{
 		CUtlVector<dleaf_t> records;
@@ -1027,15 +1033,18 @@ bool ReadCameraPvs( CShadowBspFile &file, const ShadowMapBspLumpInfo *lumps )
 bool ReadSunSkyFaces( CShadowBspFile &file, const ShadowMapBspLumpInfo *lumps )
 {
 	CUtlVector<dmodel_t> models; CUtlVector<dface_t> faces; CUtlVector<texinfo_t> texinfos;
-	CUtlVector<int> surfedges; CUtlVector<dedge_t> edges; CUtlVector<dvertex_t> vertexes;
+	CUtlVector<int> surfedges; CUtlVector<uint8> edges; CUtlVector<dvertex_t> vertexes;
 	CUtlVector<unsigned short> leafFaces; CUtlVector<darea_t> areas; CUtlVector<dareaportal_t> portals;
 	if ( lumps[LUMP_MODELS].version || lumps[LUMP_FACES].version>1 || lumps[LUMP_TEXINFO].version || lumps[LUMP_SURFEDGES].version ||
-		lumps[LUMP_EDGES].version || lumps[LUMP_VERTEXES].version || lumps[LUMP_LEAFFACES].version || lumps[LUMP_AREAS].version || lumps[LUMP_AREAPORTALS].version ||
+		lumps[LUMP_EDGES].version>LUMP_EDGES_VERSION || lumps[LUMP_VERTEXES].version || lumps[LUMP_LEAFFACES].version || lumps[LUMP_AREAS].version || lumps[LUMP_AREAPORTALS].version ||
 		!ReadShadowPvsLump(file,lumps[LUMP_MODELS],MAX_MAP_MODELS,models) || !models.Count() ||
 		!ReadShadowPvsLump(file,lumps[LUMP_FACES],MAX_MAP_FACES,faces) || !ReadShadowPvsLump(file,lumps[LUMP_TEXINFO],MAX_MAP_TEXINFO,texinfos) ||
-		!ReadShadowPvsLump(file,lumps[LUMP_SURFEDGES],MAX_MAP_SURFEDGES,surfedges) || !ReadShadowPvsLump(file,lumps[LUMP_EDGES],MAX_MAP_EDGES,edges) ||
+		!ReadShadowPvsLump(file,lumps[LUMP_SURFEDGES],MAX_MAP_SURFEDGES,surfedges) || !ReadShadowPvsLump(file,lumps[LUMP_EDGES],MAX_MAP_EDGES*(int)sizeof(dedge_t),edges) ||
 		!ReadShadowPvsLump(file,lumps[LUMP_VERTEXES],MAX_MAP_VERTS,vertexes) || !ReadShadowPvsLump(file,lumps[LUMP_LEAFFACES],MAX_MAP_LEAFFACES,leafFaces) ||
 		!ReadShadowPvsLump(file,lumps[LUMP_AREAS],MAX_MAP_AREAS,areas) || !ReadShadowPvsLump(file,lumps[LUMP_AREAPORTALS],MAX_MAP_AREAPORTALS,portals) ) return false;
+	const int edgesVersion=(int)lumps[LUMP_EDGES].version, edgeBytes=EdgeLumpRecordSize(edgesVersion);
+	if ( edges.Count()%edgeBytes ) return false;
+	const int edgeCount=edges.Count()/edgeBytes;
 	const dmodel_t &world=models[0];
 	if ( world.firstface<0 || world.numfaces<0 || world.firstface>faces.Count()-world.numfaces ) return false;
 	CUtlVector<int> skyIndex; skyIndex.SetCount(faces.Count());
@@ -1053,9 +1062,9 @@ bool ReadSunSkyFaces( CShadowBspFile &file, const ShadowMapBspLumpInfo *lumps )
 			const int surfedge=surfedges[face.firstedge+e];
 			if ( surfedge==INT_MIN ) return false;
 			const int edgeIndex=surfedge<0?-surfedge:surfedge;
-			if ( edgeIndex>=edges.Count() ) return false;
-			const unsigned short v=edges[edgeIndex].v[surfedge<0?1:0];
-			if ( v>=vertexes.Count() ) return false;
+			if ( edgeIndex>=edgeCount ) return false;
+			const unsigned int v=EdgeLumpVertex(edges.Base(),edgesVersion,edgeIndex,surfedge<0?1:0);
+			if ( v>=(unsigned int)vertexes.Count() ) return false;
 			g_SunSky.vertices.AddToTail(vertexes[v].point);
 		}
 		skyIndex[f]=g_SunSky.faces.AddToTail(sky);
@@ -1078,7 +1087,7 @@ bool ReadSunSkyFaces( CShadowBspFile &file, const ShadowMapBspLumpInfo *lumps )
 	{
 		const SunSkyLeaf_t &leaf=g_SunSky.leaves[l];
 		if ( leaf.solid || leaf.area<=0 ) continue;
-		if ( leaf.firstFace>leafFaces.Count()-leaf.faceCount ) return false;
+		if ( leaf.firstFace<0 || leaf.faceCount<0 || leaf.firstFace>leafFaces.Count()-leaf.faceCount ) return false;
 		for ( int k=leaf.firstFace;k<leaf.firstFace+leaf.faceCount;++k )
 		{
 			if ( leafFaces[k]>=faces.Count() ) return false;

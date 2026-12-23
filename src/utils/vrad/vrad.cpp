@@ -1791,7 +1791,7 @@ void RadWorld_Start()
 	if (luxeldensity < 1.0)
 	{
 		// Remember the old lightmap vectors.
-		float oldLightmapVecs[MAX_MAP_TEXINFO][2][4];
+		static float oldLightmapVecs[MAX_MAP_TEXINFO][2][4]; // too large for the stack
 		for (i = 0; i < texinfo.Count(); i++)
 		{
 			for( int j=0; j < 2; j++ )

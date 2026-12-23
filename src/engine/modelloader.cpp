@@ -1733,24 +1733,18 @@ void Mod_LoadSubmodels( CUtlVector<mmodel_t> &submodelList )
 //-----------------------------------------------------------------------------
 medge_t *Mod_LoadEdges ( void )
 {
-	dedge_t *in;
-	medge_t *out;
-	int 	i, count;
-
 	CMapLoadHelper lh( LUMP_EDGES );
 
-	in = (dedge_t *)lh.LumpBase();
-	if (lh.LumpSize() % sizeof(*in))
+	const int recordSize = EdgeLumpRecordSize( lh.LumpVersion() );
+	if ( lh.LumpSize() % recordSize )
 		Host_Error ("Mod_LoadEdges: funny lump size in %s", lh.GetMapPathName());
-	count = lh.LumpSize() / sizeof(*in);
+	const int count = lh.LumpSize() / recordSize;
 	medge_t *pedges = new medge_t[count];
 
-	out = pedges;
-
-	for ( i=0 ; i<count ; i++, in++, out++)
+	for ( int i = 0; i < count; i++ )
 	{
-		out->v[0] = in->v[0];
-		out->v[1] = in->v[1];
+		pedges[i].v[0] = EdgeLumpVertex( lh.LumpBase(), lh.LumpVersion(), i, 0 );
+		pedges[i].v[1] = EdgeLumpVertex( lh.LumpBase(), lh.LumpVersion(), i, 1 );
 	}
 
 	s_nMapEdgesLoaded = count;
@@ -2162,15 +2156,14 @@ void Mod_LoadVertNormalIndices( void )
 //			*l - 
 //			*loadname - 
 //-----------------------------------------------------------------------------
-void Mod_LoadPrimitives( void )
+template< class DiskPrimitive_t >
+static void Mod_LoadPrimitiveRecords( CMapLoadHelper &lh )
 {
-	dprimitive_t	*in;
+	DiskPrimitive_t	*in;
 	mprimitive_t	*out;
 	int				i, count;
 
-	CMapLoadHelper lh( LUMP_PRIMITIVES );
-
-	in = (dprimitive_t *)lh.LumpBase();
+	in = (DiskPrimitive_t *)lh.LumpBase();
 	if (lh.LumpSize() % sizeof(*in))
 		Host_Error ("Mod_LoadPrimitives: funny lump size in %s", lh.GetMapPathName());
 	count = lh.LumpSize() / sizeof(*in);
@@ -2187,6 +2180,15 @@ void Mod_LoadPrimitives( void )
 		out->type			= in->type;
 		out->vertCount		= in->vertCount;
 	}
+}
+
+void Mod_LoadPrimitives( void )
+{
+	CMapLoadHelper lh( LUMP_PRIMITIVES );
+	if ( lh.LumpVersion() == LUMP_PRIMITIVES_VERSION )
+		Mod_LoadPrimitiveRecords<dprimitive_t>( lh );
+	else
+		Mod_LoadPrimitiveRecords<dprimitive_version0_t>( lh );
 }
 
 //-----------------------------------------------------------------------------
@@ -2693,14 +2695,15 @@ void Mod_LoadLeafs_Version_0( CMapLoadHelper &lh )
 //			*l - 
 //			*loadname - 
 //-----------------------------------------------------------------------------
-void Mod_LoadLeafs_Version_1( CMapLoadHelper &lh, CMapLoadHelper &ambientLightingLump, CMapLoadHelper &ambientLightingTable )
+template< class DiskLeaf_t >
+static void Mod_LoadLeafRecords( CMapLoadHelper &lh, CMapLoadHelper &ambientLightingLump, CMapLoadHelper &ambientLightingTable )
 {
 	Vector mins( 0, 0, 0 ), maxs( 0, 0, 0 );
-	dleaf_t 	*in;
+	DiskLeaf_t 	*in;
 	mleaf_t 	*out;
 	int			count, p;
 
-	in = (dleaf_t *)lh.LumpBase();
+	in = (DiskLeaf_t *)lh.LumpBase();
 	if (lh.LumpSize() % sizeof(*in))
 		Host_Error ("Mod_LoadLeafs: funny lump size in %s", lh.GetMapPathName());
 	count = lh.LumpSize() / sizeof(*in);
@@ -2717,7 +2720,7 @@ void Mod_LoadLeafs_Version_1( CMapLoadHelper &lh, CMapLoadHelper &ambientLightin
 		{
 			inLightCubes = ( CompressedLightCube * )ambientLightingLump.LumpBase();
 			Assert( ambientLightingLump.LumpSize() % sizeof( CompressedLightCube ) == 0 );
-			Assert( ambientLightingLump.LumpSize() / sizeof( CompressedLightCube ) == lh.LumpSize() / sizeof( dleaf_t ) );
+			Assert( ambientLightingLump.LumpSize() / sizeof( CompressedLightCube ) == lh.LumpSize() / sizeof( DiskLeaf_t ) );
 		}
 		lh.GetMap()->m_pLeafAmbient = (mleafambientindex_t *)Hunk_AllocName( count * sizeof(*lh.GetMap()->m_pLeafAmbient), "LeafAmbient" );
 		lh.GetMap()->m_pAmbientSamples = (mleafambientlighting_t *)Hunk_AllocName( count * sizeof(*lh.GetMap()->m_pAmbientSamples), "LeafAmbientSamples" );
@@ -2748,11 +2751,27 @@ void Mod_LoadLeafs_Version_1( CMapLoadHelper &lh, CMapLoadHelper &ambientLightin
 	else
 	{
 		Assert( ambientLightingLump.LumpSize() % sizeof( dleafambientlighting_t ) == 0 );
-		Assert( ambientLightingTable.LumpSize() % sizeof( dleafambientindex_t ) == 0 );
-		Assert((ambientLightingTable.LumpSize() / sizeof(dleafambientindex_t)) == (unsigned)count);	// should have one of these per leaf
-		lh.GetMap()->m_pLeafAmbient = (mleafambientindex_t *)Hunk_AllocName( ambientLightingTable.LumpSize(), "LeafAmbient" );
+		const bool bWideTable = ambientLightingTable.LumpVersion() == LUMP_LEAF_AMBIENT_INDEX_VERSION;
+		const int tableRecordSize = bWideTable ? sizeof( dleafambientindex_t ) : sizeof( dleafambientindex_version0_t );
+		const int tableCount = MIN( ambientLightingTable.LumpSize() / tableRecordSize, count );
+		Assert( ambientLightingTable.LumpSize() == count * tableRecordSize );	// should have one of these per leaf
+		mleafambientindex_t *pTable = (mleafambientindex_t *)Hunk_AllocName( count * sizeof( *pTable ), "LeafAmbient" );
+		lh.GetMap()->m_pLeafAmbient = pTable;
 		lh.GetMap()->m_pAmbientSamples = (mleafambientlighting_t *)Hunk_AllocName( ambientLightingLump.LumpSize(), "LeafAmbientSamples" );
-		Q_memcpy( lh.GetMap()->m_pLeafAmbient, ambientLightingTable.LumpBase(), ambientLightingTable.LumpSize() );
+		if ( bWideTable )
+		{
+			Q_memcpy( pTable, ambientLightingTable.LumpBase(), tableCount * sizeof( *pTable ) );
+		}
+		else
+		{
+			const dleafambientindex_version0_t *pDiskTable =
+				(const dleafambientindex_version0_t *)ambientLightingTable.LumpBase();
+			for ( int i = 0; i < tableCount; i++ )
+			{
+				pTable[i].ambientSampleCount = pDiskTable[i].ambientSampleCount;
+				pTable[i].firstAmbientSample = pDiskTable[i].firstAmbientSample;
+			}
+		}
 		Q_memcpy( lh.GetMap()->m_pAmbientSamples, ambientLightingLump.LumpBase(), ambientLightingLump.LumpSize() );
 	}
 
@@ -2788,6 +2807,14 @@ void Mod_LoadLeafs_Version_1( CMapLoadHelper &lh, CMapLoadHelper &ambientLightin
 	}	
 }
 
+static void Mod_LoadLeafs_Ambient( CMapLoadHelper &lh, CMapLoadHelper &ambientLightingLump, CMapLoadHelper &ambientLightingTable )
+{
+	if ( lh.LumpVersion() == LUMP_LEAFS_VERSION )
+		Mod_LoadLeafRecords<dleaf_t>( lh, ambientLightingLump, ambientLightingTable );
+	else
+		Mod_LoadLeafRecords<dleaf_version_1_t>( lh, ambientLightingLump, ambientLightingTable );
+}
+
 void Mod_LoadLeafs( void )
 {
 	CMapLoadHelper lh( LUMP_LEAFS );
@@ -2798,18 +2825,19 @@ void Mod_LoadLeafs( void )
 		Mod_LoadLeafs_Version_0( lh );
 		break;
 	case 1:
+	case LUMP_LEAFS_VERSION:
 		if( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE &&
 	  		  CMapLoadHelper::LumpSize( LUMP_LEAF_AMBIENT_LIGHTING_HDR ) > 0 )
 		{
 			CMapLoadHelper mlh( LUMP_LEAF_AMBIENT_LIGHTING_HDR );
 			CMapLoadHelper mlhTable( LUMP_LEAF_AMBIENT_INDEX_HDR );
-			Mod_LoadLeafs_Version_1( lh, mlh, mlhTable );
+			Mod_LoadLeafs_Ambient( lh, mlh, mlhTable );
 		}
 		else
 		{
 			CMapLoadHelper mlh( LUMP_LEAF_AMBIENT_LIGHTING );
 			CMapLoadHelper mlhTable( LUMP_LEAF_AMBIENT_INDEX );
-			Mod_LoadLeafs_Version_1( lh, mlh, mlhTable ); 
+			Mod_LoadLeafs_Ambient( lh, mlh, mlhTable ); 
 		}
 		break;
 	default:
@@ -3128,7 +3156,7 @@ void Mod_LoadSurfedges( medge_t *pedges )
 {	
 	int		i, count;
 	int		*in;
-	unsigned short *out;
+	unsigned int *out;
 	
 	CMapLoadHelper lh( LUMP_SURFEDGES );
 
@@ -3139,7 +3167,7 @@ void Mod_LoadSurfedges( medge_t *pedges )
 	if (count < 1 || count >= MAX_MAP_SURFEDGES)
 		Host_Error ("Mod_LoadSurfedges: bad surfedges count in %s: %i",
 		lh.GetMapPathName(), count);
-	out = (unsigned short *)Hunk_AllocName( count*sizeof(*out), va( "%s [%s]", lh.GetLoadName(), "surfedges" ) );
+	out = (unsigned int *)Hunk_AllocName( count*sizeof(*out), va( "%s [%s]", lh.GetLoadName(), "surfedges" ) );
 
 	lh.GetMap()->vertindices = out;
 	lh.GetMap()->numvertindices = count;

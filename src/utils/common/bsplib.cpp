@@ -90,7 +90,7 @@ BEGIN_BYTESWAP_DATADESC( dleaf_version_0_t )
 	DEFINE_EMBEDDED( m_AmbientLighting ),
 END_BYTESWAP_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( dleaf_t )
+BEGIN_BYTESWAP_DATADESC( dleaf_version_1_t )
 	DEFINE_FIELD( contents, FIELD_INTEGER ),
 	DEFINE_FIELD( cluster, FIELD_SHORT ),
 	DEFINE_BITFIELD( bf, FIELD_SHORT, 16 ),
@@ -103,13 +103,32 @@ BEGIN_BYTESWAP_DATADESC( dleaf_t )
 	DEFINE_FIELD( leafWaterDataID, FIELD_SHORT ),
 END_BYTESWAP_DATADESC()
 
+BEGIN_BYTESWAP_DATADESC( dleaf_t )
+	DEFINE_FIELD( contents, FIELD_INTEGER ),
+	DEFINE_FIELD( cluster, FIELD_SHORT ),
+	DEFINE_BITFIELD( bf, FIELD_SHORT, 16 ),
+	DEFINE_ARRAY( mins, FIELD_SHORT, 3 ),
+	DEFINE_ARRAY( maxs, FIELD_SHORT, 3 ),
+	DEFINE_FIELD( firstleafface, FIELD_INTEGER ),
+	DEFINE_FIELD( numleaffaces, FIELD_INTEGER ),
+	DEFINE_FIELD( firstleafbrush, FIELD_SHORT ),
+	DEFINE_FIELD( numleafbrushes, FIELD_SHORT ),
+	DEFINE_FIELD( leafWaterDataID, FIELD_SHORT ),
+	DEFINE_FIELD( unused, FIELD_SHORT ),
+END_BYTESWAP_DATADESC()
+
 BEGIN_BYTESWAP_DATADESC( CompressedLightCube )	// array of 6 ColorRGBExp32 (3 bytes and 1 char)
 	DEFINE_ARRAY( m_Color, FIELD_CHARACTER, 6 * sizeof(ColorRGBExp32) ),
 END_BYTESWAP_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( dleafambientindex_t )
+BEGIN_BYTESWAP_DATADESC( dleafambientindex_version0_t )
 	DEFINE_FIELD( ambientSampleCount, FIELD_SHORT ),
 	DEFINE_FIELD( firstAmbientSample, FIELD_SHORT ),
+END_BYTESWAP_DATADESC()
+
+BEGIN_BYTESWAP_DATADESC( dleafambientindex_t )
+	DEFINE_FIELD( ambientSampleCount, FIELD_INTEGER ),
+	DEFINE_FIELD( firstAmbientSample, FIELD_INTEGER ),
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( dleafambientlighting_t )	// array of 6 ColorRGBExp32 (3 bytes and 1 char)
@@ -201,12 +220,20 @@ BEGIN_BYTESWAP_DATADESC( CFaceMacroTextureInfo )
 	DEFINE_FIELD( m_MacroTextureNameID, FIELD_SHORT ),
 END_BYTESWAP_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( dprimitive_t )
+BEGIN_BYTESWAP_DATADESC( dprimitive_version0_t )
 	DEFINE_FIELD( type, FIELD_CHARACTER ),
 	DEFINE_FIELD( firstIndex, FIELD_SHORT ),
 	DEFINE_FIELD( indexCount, FIELD_SHORT ),
 	DEFINE_FIELD( firstVert, FIELD_SHORT ),
 	DEFINE_FIELD( vertCount, FIELD_SHORT ),
+END_BYTESWAP_DATADESC()
+
+BEGIN_BYTESWAP_DATADESC( dprimitive_t )
+	DEFINE_FIELD( type, FIELD_INTEGER ),
+	DEFINE_FIELD( firstIndex, FIELD_INTEGER ),
+	DEFINE_FIELD( indexCount, FIELD_INTEGER ),
+	DEFINE_FIELD( firstVert, FIELD_INTEGER ),
+	DEFINE_FIELD( vertCount, FIELD_INTEGER ),
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( dprimvert_t )
@@ -256,8 +283,12 @@ BEGIN_BYTESWAP_DATADESC( dbrushside_t )
 	DEFINE_FIELD( thin, FIELD_CHARACTER ),
 END_BYTESWAP_DATADESC()
 
-BEGIN_BYTESWAP_DATADESC( dedge_t )
+BEGIN_BYTESWAP_DATADESC( dedge_version0_t )
 	DEFINE_ARRAY( v, FIELD_SHORT, 2 ),
+END_BYTESWAP_DATADESC()
+
+BEGIN_BYTESWAP_DATADESC( dedge_t )
+	DEFINE_ARRAY( v, FIELD_INTEGER, 2 ),
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( dmodel_t )
@@ -798,7 +829,7 @@ int			numvertexes;
 dvertex_t	dvertexes[MAX_MAP_VERTS];
 
 int				g_numvertnormalindices;	// dfaces reference these. These index g_vertnormals.
-unsigned short	g_vertnormalindices[MAX_MAP_VERTNORMALS];
+unsigned short	g_vertnormalindices[MAX_MAP_VERTNORMALINDICES];
 
 int				g_numvertnormals;	
 Vector			g_vertnormals[MAX_MAP_VERTNORMALS];
@@ -2446,6 +2477,166 @@ int CopyVariableLump( int lump, void **dest, int forceVersion = -1 )
 }
 
 //-----------------------------------------------------------------------------
+//	Lumps with a retail 16-bit record (version 0) and a 32-bit one. Memory always holds the 32-bit record; the file
+//	gets it only when a value does not fit 16 bits.
+//-----------------------------------------------------------------------------
+static const unsigned int kMaxShortIndex = 0xFFFF;
+
+static void ConvertRecord( const dedge_version0_t &src, dedge_t &dst )
+{
+	dst.v[0] = src.v[0];
+	dst.v[1] = src.v[1];
+}
+
+static void ConvertRecord( const dedge_t &src, dedge_version0_t &dst )
+{
+	dst.v[0] = (unsigned short)src.v[0];
+	dst.v[1] = (unsigned short)src.v[1];
+}
+
+static bool FitsShortRecord( const dedge_t &edge )
+{
+	return edge.v[0] <= kMaxShortIndex && edge.v[1] <= kMaxShortIndex;
+}
+
+static void ConvertRecord( const dprimitive_version0_t &src, dprimitive_t &dst )
+{
+	dst.type = src.type;
+	dst.firstIndex = src.firstIndex;
+	dst.indexCount = src.indexCount;
+	dst.firstVert = src.firstVert;
+	dst.vertCount = src.vertCount;
+}
+
+static void ConvertRecord( const dprimitive_t &src, dprimitive_version0_t &dst )
+{
+	dst.type = (unsigned char)src.type;
+	dst.firstIndex = (unsigned short)src.firstIndex;
+	dst.indexCount = (unsigned short)src.indexCount;
+	dst.firstVert = (unsigned short)src.firstVert;
+	dst.vertCount = (unsigned short)src.vertCount;
+}
+
+static bool FitsShortRecord( const dprimitive_t &prim )
+{
+	return prim.firstIndex <= kMaxShortIndex && prim.indexCount <= kMaxShortIndex &&
+		prim.firstVert <= kMaxShortIndex && prim.vertCount <= kMaxShortIndex;
+}
+
+static void ConvertRecord( const dleafambientindex_version0_t &src, dleafambientindex_t &dst )
+{
+	dst.ambientSampleCount = src.ambientSampleCount;
+	dst.firstAmbientSample = src.firstAmbientSample;
+}
+
+static void ConvertRecord( const dleafambientindex_t &src, dleafambientindex_version0_t &dst )
+{
+	dst.ambientSampleCount = (unsigned short)src.ambientSampleCount;
+	dst.firstAmbientSample = (unsigned short)src.firstAmbientSample;
+}
+
+static bool FitsShortRecord( const dleafambientindex_t &index )
+{
+	return index.ambientSampleCount <= kMaxShortIndex && index.firstAmbientSample <= kMaxShortIndex;
+}
+
+template< class SrcLeaf_t, class DstLeaf_t >
+static void CopyLeafFields( const SrcLeaf_t &src, DstLeaf_t &dst )
+{
+	dst.contents = src.contents;
+	dst.cluster = src.cluster;
+	dst.area = src.area;
+	dst.flags = src.flags;
+	for ( int i = 0; i < 3; i++ )
+	{
+		dst.mins[i] = src.mins[i];
+		dst.maxs[i] = src.maxs[i];
+	}
+	dst.firstleafbrush = src.firstleafbrush;
+	dst.numleafbrushes = src.numleafbrushes;
+	dst.leafWaterDataID = src.leafWaterDataID;
+}
+
+static void ConvertRecord( const dleaf_version_1_t &src, dleaf_t &dst )
+{
+	CopyLeafFields( src, dst );
+	dst.firstleafface = src.firstleafface;
+	dst.numleaffaces = src.numleaffaces;
+	dst.unused = 0;
+}
+
+static void ConvertRecord( const dleaf_t &src, dleaf_version_1_t &dst )
+{
+	CopyLeafFields( src, dst );
+	dst.firstleafface = (unsigned short)src.firstleafface;
+	dst.numleaffaces = (unsigned short)src.numleaffaces;
+}
+
+static bool FitsShortRecord( const dleaf_t &leaf )
+{
+	return leaf.firstleafface <= kMaxShortIndex && leaf.numleaffaces <= kMaxShortIndex;
+}
+
+template< class Short_t, class Wide_t >
+static int CopyIndexLump( int lump, int wideVersion, Wide_t *dest )
+{
+	if ( LumpVersion( lump ) == wideVersion )
+		return CopyLump( lump, dest );
+
+	CUtlVector<Short_t> records;
+	CopyLump( lump, records );
+	for ( int i = 0; i < records.Count(); i++ )
+	{
+		ConvertRecord( records[i], dest[i] );
+	}
+	return records.Count();
+}
+
+// Returns the lump version.
+template< class Short_t, class Wide_t >
+static int EncodeIndexLump( const Wide_t *pData, int count, int wideVersion, CUtlVector<byte> &lump, int shortVersion = 0 )
+{
+	for ( int i = 0; i < count; i++ )
+	{
+		if ( !FitsShortRecord( pData[i] ) )
+		{
+			lump.SetCount( count * sizeof( Wide_t ) );
+			memcpy( lump.Base(), pData, lump.Count() );
+			return wideVersion;
+		}
+	}
+
+	lump.SetCount( count * sizeof( Short_t ) );
+	if ( count )
+	{
+		memset( lump.Base(), 0, lump.Count() );
+	}
+	Short_t *pRecords = (Short_t *)lump.Base();
+	for ( int i = 0; i < count; i++ )
+	{
+		ConvertRecord( pData[i], pRecords[i] );
+	}
+	return shortVersion;
+}
+
+int EncodeEdgeLump( CUtlVector<byte> &lump )
+{
+	return EncodeIndexLump<dedge_version0_t>( dedges, numedges, LUMP_EDGES_VERSION, lump );
+}
+
+static void LoadLeafAmbientIndex( int lump, CUtlVector<dleafambientindex_t> &dest )
+{
+	// not fatal if not present
+	if ( !HasLump( lump ) )
+		return;
+
+	const bool bWide = LumpVersion( lump ) == LUMP_LEAF_AMBIENT_INDEX_VERSION;
+	dest.SetSize( g_pBSPHeader->lumps[lump].filelen /
+				  ( bWide ? sizeof( dleafambientindex_t ) : sizeof( dleafambientindex_version0_t ) ) );
+	CopyIndexLump<dleafambientindex_version0_t>( lump, LUMP_LEAF_AMBIENT_INDEX_VERSION, dest.Base() );
+}
+
+//-----------------------------------------------------------------------------
 //	Add/Write unknown lumps
 //-----------------------------------------------------------------------------
 void Lumps_Parse( void )
@@ -2484,7 +2675,8 @@ void Lumps_Write( void )
 int LoadLeafs( void )
 {
 #if defined( BSP_USE_LESS_MEMORY )
-	dleafs = (dleaf_t*)malloc( g_pBSPHeader->lumps[LUMP_LEAFS].filelen );
+	// version 1 has the smallest records
+	dleafs = (dleaf_t*)malloc( g_pBSPHeader->lumps[LUMP_LEAFS].filelen / sizeof( dleaf_version_1_t ) * sizeof( dleaf_t ) );
 #endif
 
 	switch ( LumpVersion( LUMP_LEAFS ) )
@@ -2519,7 +2711,7 @@ int LoadLeafs( void )
 					g_Swap.SwapFieldsToTargetEndian( pSrc );
 				}
 				// pDst is a subset of pSrc;
-				*pDst = *( ( dleaf_t * )( void * )pSrc );
+				ConvertRecord( *( ( dleaf_version_1_t * )( void * )pSrc ), *pDst );
 				pDstLeafAmbientLighting->cube = pSrc->m_AmbientLighting;
 				pDstLeafAmbientLighting->x = pDstLeafAmbientLighting->y = pDstLeafAmbientLighting->z = pDstLeafAmbientLighting->pad = 0;
 				pDst++;
@@ -2530,7 +2722,8 @@ int LoadLeafs( void )
 		}
 
 	case 1:
-		return CopyLump( LUMP_LEAFS, dleafs );
+	case LUMP_LEAFS_VERSION:
+		return CopyIndexLump<dleaf_version_1_t>( LUMP_LEAFS, LUMP_LEAFS_VERSION, dleafs );
 
 	default:
 		Assert( 0 );
@@ -2615,9 +2808,9 @@ void LoadLeafAmbientLighting( int numLeafs )
 	else
 	{
 		CopyOptionalLump( LUMP_LEAF_AMBIENT_LIGHTING, g_LeafAmbientLightingLDR );
-		CopyOptionalLump( LUMP_LEAF_AMBIENT_INDEX, g_LeafAmbientIndexLDR );
+		LoadLeafAmbientIndex( LUMP_LEAF_AMBIENT_INDEX, g_LeafAmbientIndexLDR );
 		CopyOptionalLump( LUMP_LEAF_AMBIENT_LIGHTING_HDR, g_LeafAmbientLightingHDR );
-		CopyOptionalLump( LUMP_LEAF_AMBIENT_INDEX_HDR, g_LeafAmbientIndexHDR );
+		LoadLeafAmbientIndex( LUMP_LEAF_AMBIENT_INDEX_HDR, g_LeafAmbientIndexHDR );
 	}
 }
 
@@ -2763,7 +2956,7 @@ void LoadBSPFile( const char *filename )
 
 	CopyOptionalLump( LUMP_FACEIDS, dfaceids );
 
-	g_numprimitives = CopyLump( LUMP_PRIMITIVES, g_primitives );
+	g_numprimitives = CopyIndexLump<dprimitive_version0_t>( LUMP_PRIMITIVES, LUMP_PRIMITIVES_VERSION, g_primitives );
 	g_numprimverts = CopyLump( LUMP_PRIMVERTS, g_primverts );
 	g_numprimindices = CopyLump( FIELD_SHORT, LUMP_PRIMINDICES, g_primindices );
     numorigfaces = CopyLump( LUMP_ORIGINALFACES, dorigfaces );   // original faces
@@ -2773,7 +2966,7 @@ void LoadBSPFile( const char *filename )
 	CopyLump( LUMP_FACEBRUSHLIST, dfacebrushlists );
 
 	numsurfedges = CopyLump( FIELD_INTEGER, LUMP_SURFEDGES, dsurfedges );
-	numedges = CopyLump( LUMP_EDGES, dedges );
+	numedges = CopyIndexLump<dedge_version0_t>( LUMP_EDGES, LUMP_EDGES_VERSION, dedges );
 	numbrushes = CopyLump( LUMP_BRUSHES, dbrushes );
 	numbrushsides = CopyLump( LUMP_BRUSHSIDES, dbrushsides );
 	numareas = CopyLump( LUMP_AREAS, dareas );
@@ -3198,6 +3391,9 @@ void WriteBSPFile( const char *filename, char *pUnused )
 	// start on aligned boundary
 	AlignFilePosition( g_hBSPFile, LUMP_ALIGNMENT );
 
+	CUtlVector<byte> indexLump;
+	int indexLumpVersion;
+
 	// NOTE: Write these in the order the engine will read them
 	dflagslump_t flags_lump;
 	flags_lump.m_LevelFlags = g_LevelFlags;
@@ -3209,7 +3405,8 @@ void WriteBSPFile( const char *filename, char *pUnused )
 	AddLump( LUMP_TEXDATA_STRING_DATA, g_TexDataStringData );
 	AddLump( LUMP_TEXDATA_STRING_TABLE, g_TexDataStringTable );
 	// Now write collision data
-	AddLump( LUMP_LEAFS, dleafs, numleafs, LUMP_LEAFS_VERSION );
+	indexLumpVersion = EncodeIndexLump<dleaf_version_1_t>( dleafs, numleafs, LUMP_LEAFS_VERSION, indexLump, 1 );
+	AddLump( LUMP_LEAFS, indexLump, indexLumpVersion );
 	AddLump( LUMP_LEAFBRUSHES, dleafbrushes, numleafbrushes );
 	AddLump( LUMP_PLANES, dplanes, numplanes );
 	AddLump( LUMP_BRUSHES, dbrushes, numbrushes );
@@ -3235,7 +3432,8 @@ void WriteBSPFile( const char *filename, char *pUnused )
 
     AddLump( LUMP_DISPINFO, g_dispinfo );
 	AddLump( LUMP_VERTEXES, dvertexes, numvertexes );
-	AddLump( LUMP_EDGES, dedges, numedges );
+	indexLumpVersion = EncodeEdgeLump( indexLump );
+	AddLump( LUMP_EDGES, indexLump, indexLumpVersion );
 	AddLump( LUMP_SURFEDGES, dsurfedges, numsurfedges );
     AddLump( LUMP_FACES, dfaces, numfaces, LUMP_FACES_VERSION );
     if ( numfaces_hdr )
@@ -3257,14 +3455,20 @@ void WriteBSPFile( const char *filename, char *pUnused )
 	AddLump( LUMP_LIGHTING, dlightdataLDR, LUMP_LIGHTING_VERSION );
 	AddLump( LUMP_LIGHTING_HDR, dlightdataHDR, LUMP_LIGHTING_VERSION );
 
-	AddLump( LUMP_PRIMITIVES, g_primitives, g_numprimitives );
+	indexLumpVersion = EncodeIndexLump<dprimitive_version0_t>( g_primitives, g_numprimitives, LUMP_PRIMITIVES_VERSION,
+															   indexLump );
+	AddLump( LUMP_PRIMITIVES, indexLump, indexLumpVersion );
 	AddLump( LUMP_PRIMVERTS, g_primverts, g_numprimverts );
 	AddLump( LUMP_PRIMINDICES, g_primindices, g_numprimindices );
 	AddLump( LUMP_VERTNORMALS, (float*)g_vertnormals, g_numvertnormals * 3 );
 	AddLump( LUMP_VERTNORMALINDICES, g_vertnormalindices, g_numvertnormalindices );
 	AddLump( LUMP_LEAF_AMBIENT_LIGHTING, g_LeafAmbientLightingLDR, LUMP_LEAF_AMBIENT_LIGHTING_VERSION );
-	AddLump( LUMP_LEAF_AMBIENT_INDEX, g_LeafAmbientIndexLDR );
-	AddLump( LUMP_LEAF_AMBIENT_INDEX_HDR, g_LeafAmbientIndexHDR );
+	indexLumpVersion = EncodeIndexLump<dleafambientindex_version0_t>(
+		g_LeafAmbientIndexLDR.Base(), g_LeafAmbientIndexLDR.Count(), LUMP_LEAF_AMBIENT_INDEX_VERSION, indexLump );
+	AddLump( LUMP_LEAF_AMBIENT_INDEX, indexLump, indexLumpVersion );
+	indexLumpVersion = EncodeIndexLump<dleafambientindex_version0_t>(
+		g_LeafAmbientIndexHDR.Base(), g_LeafAmbientIndexHDR.Count(), LUMP_LEAF_AMBIENT_INDEX_VERSION, indexLump );
+	AddLump( LUMP_LEAF_AMBIENT_INDEX_HDR, indexLump, indexLumpVersion );
 	AddLump( LUMP_LEAF_AMBIENT_LIGHTING_HDR, g_LeafAmbientLightingHDR, LUMP_LEAF_AMBIENT_LIGHTING_VERSION );
 	AddLump( LUMP_LEAFFACES, dleaffaces, numleaffaces );
 	AddLump( LUMP_LEAFWATERDATA, dleafwaterdata, numleafwaterdata );
@@ -4905,7 +5109,10 @@ void SwapLeafAmbientLightingLumpToDisk()
 		{
 			// write HDR
 			SwapLumpToDisk< dleafambientlighting_t >( LUMP_LEAF_AMBIENT_LIGHTING_HDR );
-			SwapLumpToDisk< dleafambientindex_t >( LUMP_LEAF_AMBIENT_INDEX_HDR );
+			if ( LumpVersion( LUMP_LEAF_AMBIENT_INDEX_HDR ) == LUMP_LEAF_AMBIENT_INDEX_VERSION )
+				SwapLumpToDisk< dleafambientindex_t >( LUMP_LEAF_AMBIENT_INDEX_HDR );
+			else
+				SwapLumpToDisk< dleafambientindex_version0_t >( LUMP_LEAF_AMBIENT_INDEX_HDR );
 
 			// cull LDR			
 			g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_LIGHTING].filelen = 0;
@@ -4915,7 +5122,10 @@ void SwapLeafAmbientLightingLumpToDisk()
 		{
 			// no HDR, keep LDR version
 			SwapLumpToDisk< dleafambientlighting_t >( LUMP_LEAF_AMBIENT_LIGHTING );
-			SwapLumpToDisk< dleafambientindex_t >( LUMP_LEAF_AMBIENT_INDEX );
+			if ( LumpVersion( LUMP_LEAF_AMBIENT_INDEX ) == LUMP_LEAF_AMBIENT_INDEX_VERSION )
+				SwapLumpToDisk< dleafambientindex_t >( LUMP_LEAF_AMBIENT_INDEX );
+			else
+				SwapLumpToDisk< dleafambientindex_version0_t >( LUMP_LEAF_AMBIENT_INDEX );
 		}
 	}
 	else
@@ -4944,6 +5154,7 @@ void SwapLeafAmbientLightingLumpToDisk()
 			SafeWrite( g_hBSPFile, g_LeafAmbientLightingHDR.Base(), g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_LIGHTING_HDR].filelen );
 
 			SetAlignedLumpPosition( LUMP_LEAF_AMBIENT_INDEX_HDR );
+			g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_INDEX_HDR].version = LUMP_LEAF_AMBIENT_INDEX_VERSION;
 			g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_INDEX_HDR].filelen = g_LeafAmbientIndexHDR.Count() * sizeof( dleafambientindex_t );
 			SafeWrite( g_hBSPFile, g_LeafAmbientIndexHDR.Base(), g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_INDEX_HDR].filelen );
 
@@ -4973,6 +5184,7 @@ void SwapLeafAmbientLightingLumpToDisk()
 			SafeWrite( g_hBSPFile, g_LeafAmbientLightingLDR.Base(), g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_LIGHTING].filelen );
 
 			SetAlignedLumpPosition( LUMP_LEAF_AMBIENT_INDEX );
+			g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_INDEX].version = LUMP_LEAF_AMBIENT_INDEX_VERSION;
 			g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_INDEX].filelen = g_LeafAmbientIndexLDR.Count() * sizeof( dleafambientindex_t );
 			SafeWrite( g_hBSPFile, g_LeafAmbientIndexLDR.Base(), g_pBSPHeader->lumps[LUMP_LEAF_AMBIENT_INDEX].filelen );
 
@@ -4999,25 +5211,17 @@ void SwapLeafLumpToDisk( void )
 		g_Swap.SwapFieldsToTargetEndian( dleafs, count );
 	}
 
-	bool bOldLeafVersion = ( LumpVersion( LUMP_LEAFS ) == 0 );
-	if ( bOldLeafVersion )
-	{
-		// version has been converted in the load process
-		// not updating the version yet, SwapLeafAmbientLightingLumpToDisk() can detect
-		g_pBSPHeader->lumps[LUMP_LEAFS].filelen = count * sizeof( dleaf_t );
-	}
+	// the load converted the leafs to the current version
+	// not updating the version yet, SwapLeafAmbientLightingLumpToDisk() can detect
+	g_pBSPHeader->lumps[LUMP_LEAFS].filelen = count * sizeof( dleaf_t );
 
 	SetAlignedLumpPosition( LUMP_LEAFS );
 	SafeWrite( g_hBSPFile, dleafs, g_pBSPHeader->lumps[LUMP_LEAFS].filelen );
 
 	SwapLeafAmbientLightingLumpToDisk();
 
-	if ( bOldLeafVersion )
-	{
-		// version has been converted in the load process
-		// can now safely change
-		g_pBSPHeader->lumps[LUMP_LEAFS].version = 1;
-	}
+	// can now safely change
+	g_pBSPHeader->lumps[LUMP_LEAFS].version = LUMP_LEAFS_VERSION;
 
 #if defined( BSP_USE_LESS_MEMORY )
 	if ( dleafs )
@@ -5773,7 +5977,10 @@ bool SwapBSPFile( const char *pInFilename, const char *pOutFilename, bool bSwapO
 	SwapLumpToDisk<CDispTri>( LUMP_DISP_TRIS );
     SwapLumpToDisk<char>( FIELD_CHARACTER, LUMP_DISP_LIGHTMAP_SAMPLE_POSITIONS );
 	SwapLumpToDisk<CFaceMacroTextureInfo>( LUMP_FACE_MACRO_TEXTURE_INFO );
-	SwapLumpToDisk<dprimitive_t>( LUMP_PRIMITIVES );
+	if ( LumpVersion( LUMP_PRIMITIVES ) == LUMP_PRIMITIVES_VERSION )
+		SwapLumpToDisk<dprimitive_t>( LUMP_PRIMITIVES );
+	else
+		SwapLumpToDisk<dprimitive_version0_t>( LUMP_PRIMITIVES );
 	SwapLumpToDisk<dprimvert_t>( LUMP_PRIMVERTS );
 	SwapLumpToDisk<unsigned short>( FIELD_SHORT, LUMP_PRIMINDICES );
     SwapLumpToDisk<dface_t>( LUMP_ORIGINALFACES );
@@ -5782,7 +5989,10 @@ bool SwapBSPFile( const char *pInFilename, const char *pOutFilename, bool bSwapO
 	SwapLumpToDisk<unsigned short>( FIELD_SHORT, LUMP_FACEBRUSHES );
 	SwapLumpToDisk<dfacebrushlist_t>( LUMP_FACEBRUSHLIST );	
 	SwapLumpToDisk<int>( FIELD_INTEGER, LUMP_SURFEDGES );
-	SwapLumpToDisk<dedge_t>( LUMP_EDGES );
+	if ( LumpVersion( LUMP_EDGES ) == LUMP_EDGES_VERSION )
+		SwapLumpToDisk<dedge_t>( LUMP_EDGES );
+	else
+		SwapLumpToDisk<dedge_version0_t>( LUMP_EDGES );
 	SwapLumpToDisk<dbrush_t>( LUMP_BRUSHES );
 	SwapLumpToDisk<dbrushside_t>( LUMP_BRUSHSIDES );
 	SwapLumpToDisk<darea_t>( LUMP_AREAS );

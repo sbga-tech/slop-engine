@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "basetempentity.h"
 #include "te_basebeam.h"
+#include "beam_shared.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -105,8 +106,8 @@ void TE_BeamLaser( IRecipientFilter& filter, float delay,
 	int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
 	float life, float width, float endWidth, int fadeLength, float amplitude, int r, int g, int b, int a, int speed )
 {
-	g_TEBeamLaser.m_nStartEntity = (start & 0x0FFF) | ((1 & 0xF)<<12);
-	g_TEBeamLaser.m_nEndEntity	= (end & 0x0FFF) | ((1 & 0xF)<<12);
+	g_TEBeamLaser.m_nStartEntity = BEAMENT_PACK( start, 1 );
+	g_TEBeamLaser.m_nEndEntity	= BEAMENT_PACK( end, 1 );
 	g_TEBeamLaser.m_nModelIndex	= modelindex;
 	g_TEBeamLaser.m_nHaloIndex	= haloindex;
 	g_TEBeamLaser.m_nStartFrame	= startframe;

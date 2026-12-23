@@ -2931,7 +2931,8 @@ bool CBaseClientState::SVCMsg_CreateStringTable( const CSVCMsg_CreateStringTable
 
 #ifndef SHARED_NET_STRING_TABLES
 	CNetworkStringTable *table = (CNetworkStringTable*)
-		m_StringTableContainer->CreateStringTable( msg.name().c_str(), msg.max_entries(), msg.user_data_size(), msg.user_data_size_bits(), msg.flags() );
+		m_StringTableContainer->CreateStringTable( msg.name().c_str(), msg.max_entries(), msg.user_data_size(), msg.user_data_size_bits(),
+		msg.flags() & ~kStringTableBaselineCompressed );
 
 	Assert ( table );
 
@@ -2939,8 +2940,7 @@ bool CBaseClientState::SVCMsg_CreateStringTable( const CSVCMsg_CreateStringTable
 
 	HookClientStringTable( msg.name().c_str() );
 	
-	bf_read data( &msg.string_data()[0], msg.string_data().size() );
-	table->ParseUpdate( data, msg.num_entries() );
+	table->ParseBaseline( msg );
 
 #endif
 

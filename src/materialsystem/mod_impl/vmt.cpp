@@ -399,7 +399,7 @@ const char *VmtParameterName( const char *key, const VmtCaps &caps )
 		key = question + 1;
 	}
 	key += strspn( key, " \t\r\n" );
-	return *key && *key != '%' ? key : nullptr;
+	return *key && ( *key != '%' || caps.toolKeys ) ? key : nullptr;
 }
 
 int MaterialFlagCount()

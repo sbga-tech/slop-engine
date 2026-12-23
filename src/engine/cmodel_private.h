@@ -170,7 +170,7 @@ struct cbrush_t
 {
 	int				contents;
 	unsigned short	numsides;
-	unsigned short	firstbrushside;
+	int				firstbrushside;		// a map can hold more than 64k sides
 
 	inline int GetBox() const { return firstbrushside; }
 	inline void SetBox( int boxID )

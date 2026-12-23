@@ -180,7 +180,7 @@ sample index. A map with no authored samples or no eligible faces gets an ordina
 
 Both material lists take exact BSP names relative to `materials/`, without `.vmt`, as one comma-separated argument.
 Exclusions take precedence. Each bound (texinfo, sample) pair appends one texinfo, so the loaded texinfo table may grow
-past the BSP's 12288 up to the engine's in-memory limit of 32768 (`MAX_MAP_TEXINFO_RUNTIME`); texdata and the texture
+past the BSP's 24576 up to the engine's in-memory limit of 32768 (`MAX_MAP_TEXINFO_RUNTIME`); texdata and the texture
 string tables keep the BSP limits. If the automatic bindings exceed these limits, the bake fails without
 replacing the previous sidecar; narrow the set with one of these lists.
 
@@ -320,7 +320,7 @@ Malformed or unreadable VMTs are warned about and treated as non-emissive materi
 
 VBSP fixes lightmap density per brush side (`lightmapscale`, default 16 units per luxel) and splits faces so no brush lightmap exceeds 32 luxels; the engine and VRAD rely on that invariant. `-restir_lightmapscale F` (F < 1) raises the density of an already compiled BSP: every texinfo used by a lit brush face has its luxel vectors scaled by 1/F, face extents are recomputed, and faces that now exceed 32 luxels are split exactly like VBSP's `SubdivideFace` (`utils/vbsp/faces.cpp:1167`). New vertices and edges are welded with VBSP's tolerances, shared split edges are emitted as reversed surfedges, and every face-indexed lump is remapped (models, nodes, leaf faces, face ids, macro texture info, displacement parent faces, overlays, vertex normals). Split faces drop their T-junction primitives; the split edge is exact on both sides. Displacements keep their original density (their sample grid is baked into separate lumps).
 
-Limits: `LUMP_LIGHTING` is capped at 16 MB per mode (`MAX_MAP_LIGHTING`); the stage estimates the light data size from the new extents and refuses scales that would exceed it, printing the shortfall. `ep2_outland_09` reaches the cap at about `0.58` (3.0x luxels). Overlays cannot reference more than 64 faces and are truncated with a warning when a split pushes them over. The applied scale is recorded as `_restir_lightmapscale` on worldspawn so a later pass (including the launcher's second `-both` pass) does not densify twice; coarsening an already densified BSP is refused — recompile with VBSP instead.
+Limits: `LUMP_LIGHTING` is capped at 64 MB per mode (`MAX_MAP_LIGHTING`); the stage estimates the light data size from the new extents and refuses scales that would exceed it, printing the shortfall. Overlays cannot reference more than 64 faces and are truncated with a warning when a split pushes them over. The applied scale is recorded as `_restir_lightmapscale` on worldspawn so a later pass (including the launcher's second `-both` pass) does not densify twice; coarsening an already densified BSP is refused — recompile with VBSP instead.
 
 ## Sky ambient match
 

@@ -113,8 +113,8 @@ void TE_BeamRing( IRecipientFilter& filter, float delay,
 	int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
 	float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags )
 {
-	g_TEBeamRing.m_nStartEntity = (start & 0x0FFF) | ((1 & 0xF)<<12);
-	g_TEBeamRing.m_nEndEntity	= (end & 0x0FFF) | ((1 & 0xF)<<12);
+	g_TEBeamRing.m_nStartEntity = BEAMENT_PACK( start, 1 );
+	g_TEBeamRing.m_nEndEntity	= BEAMENT_PACK( end, 1 );
 	g_TEBeamRing.m_nModelIndex	= modelindex;
 	g_TEBeamRing.m_nHaloIndex	= haloindex;
 	g_TEBeamRing.m_nStartFrame	= startframe;

@@ -3397,7 +3397,7 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
 			EngineUpdateLoadingProgress( PROGRESS_PRECACHEWORLD, "#Slop_Loading_PrecacheBrushModels" );
 #endif
         // Add in world brush models
-        char localmodel[5]; // inline model names "*1", "*2" etc
+        char localmodel[16]; // inline model names "*1", "*2" etc
         Q_snprintf( localmodel, sizeof( localmodel ), "*%i", i );
 
         PrecacheModel( localmodel, RES_FATALIFMISSING | RES_PRELOAD, modelloader->GetModelForName( localmodel, IModelLoader::FMODELLOADER_SERVER ) );

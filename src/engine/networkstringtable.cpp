@@ -27,6 +27,7 @@
 #include "eiface.h"
 #include "cdll_engine_int.h"
 #include "networkstringtable_stringhistory.h"
+#include "../thirdparty/zstd/zstd.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "serverhooks.h"
 #include "tier0/memdbgon.h"
@@ -1894,7 +1895,45 @@ bool CNetworkStringTable::WriteBaselines( CSVCMsg_CreateStringTable_t &msg, int 
 	// resize the buffer to the actual byte size
 	msg.mutable_string_data()->resize( Bits2Bytes( string_data_buf.GetNumBitsWritten() ) );
 
+	// All baselines share one sign-on packet. A map without a packed string dictionary (any map vbsp just built) sends
+	// its sound and scene names in full, and those alone exceed the packet uncompressed.
+	constexpr int kMinCompressBytes = 16 * 1024;
+	const int size = static_cast<int>( msg.string_data().size() );
+	if ( size >= kMinCompressBytes )
+	{
+		CUtlMemory<char> packed( 0, static_cast<int>( ZSTD_compressBound( size ) ) );
+		const size_t packedSize =
+		    ZSTD_compress( packed.Base(), packed.Count(), msg.string_data().data(), size, ZSTD_CLEVEL_DEFAULT );
+		if ( !ZSTD_isError( packedSize ) && packedSize < static_cast<size_t>( size ) )
+		{
+			msg.mutable_string_data()->assign( packed.Base(), packedSize );
+			msg.set_flags( m_nFlags | kStringTableBaselineCompressed );
+		}
+	}
+
 	return entries == msg.num_entries();
+}
+
+void CNetworkStringTable::ParseBaseline( const CSVCMsg_CreateStringTable &msg )
+{
+	const std::string &stringData = msg.string_data();
+	if ( !( msg.flags() & kStringTableBaselineCompressed ) )
+	{
+		bf_read data( stringData.data(), static_cast<int>( stringData.size() ) );
+		ParseUpdate( data, msg.num_entries() );
+		return;
+	}
+
+	// The size comes from the network. The writer never exceeds NET_MAX_PAYLOAD; zstd's error values are above it too.
+	const unsigned long long size = ZSTD_getFrameContentSize( stringData.data(), stringData.size() );
+	if ( size == 0 || size > NET_MAX_PAYLOAD )
+		Host_Error( "Invalid compressed string table baseline %s\n", GetTableName() );
+	// bf_read reads whole dwords.
+	CUtlMemory<char> unpacked( 0, AlignValue( static_cast<int>( size ), 4 ) );
+	if ( ZSTD_decompress( unpacked.Base(), size, stringData.data(), stringData.size() ) != size )
+		Host_Error( "Corrupt compressed string table baseline %s\n", GetTableName() );
+	bf_read data( unpacked.Base(), static_cast<int>( size ) );
+	ParseUpdate( data, msg.num_entries() );
 }
 
 #endif

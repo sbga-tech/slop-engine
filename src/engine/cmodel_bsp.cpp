@@ -478,13 +478,14 @@ void CollisionBSPData_LoadLeafs_Version_0( CCollisionBSPData *pBSPData, CMapLoad
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CollisionBSPData_LoadLeafs_Version_1( CCollisionBSPData *pBSPData, CMapLoadHelper &lh )
+template< class DiskLeaf_t >
+static void CollisionBSPData_LoadLeafRecords( CCollisionBSPData *pBSPData, CMapLoadHelper &lh )
 {
 	int			i;
-	dleaf_t 	*in;
+	DiskLeaf_t 	*in;
 	int			count;
 	
-	in = (dleaf_t *)lh.LumpBase();
+	in = (DiskLeaf_t *)lh.LumpBase();
 	if (lh.LumpSize() % sizeof(*in))
 	{
 		Sys_Error( "CollisionBSPData_LoadLeafs: funny lump size");
@@ -551,7 +552,10 @@ void CollisionBSPData_LoadLeafs( CCollisionBSPData *pBSPData )
 		CollisionBSPData_LoadLeafs_Version_0( pBSPData, lh );
 		break;
 	case 1:
-		CollisionBSPData_LoadLeafs_Version_1( pBSPData, lh );
+		CollisionBSPData_LoadLeafRecords<dleaf_version_1_t>( pBSPData, lh );
+		break;
+	case LUMP_LEAFS_VERSION:
+		CollisionBSPData_LoadLeafRecords<dleaf_t>( pBSPData, lh );
 		break;
 	default:
 		Assert( 0 );
@@ -1086,8 +1090,9 @@ void CollisionBSPData_LoadDispInfo( CCollisionBSPData *pBSPData, texinfo_t *pTex
     // get the edge data
     //
  	CMapLoadHelper lhe( LUMP_EDGES );
-    dedge_t *pEdges = ( dedge_t* )lhe.LumpBase();
-    if ( lhe.LumpSize() % sizeof( dedge_t ) )
+	const void *pEdges = lhe.LumpBase();
+	const int nEdgesVersion = lhe.LumpVersion();
+    if ( lhe.LumpSize() % EdgeLumpRecordSize( nEdgesVersion ) )
         Sys_Error( "CMod_LoadDispInfo: bad edge lump size!" );
 
     //
@@ -1211,11 +1216,11 @@ void CollisionBSPData_LoadDispInfo( CCollisionBSPData *pBSPData, texinfo_t *pTex
 			int eIndex = pSurfEdges[pFaces->firstedge+j];
 			if ( eIndex < 0 )
 			{
-				VectorCopy( pVerts[pEdges[-eIndex].v[1]].point, surfPoints[j] );
+				VectorCopy( pVerts[EdgeLumpVertex( pEdges, nEdgesVersion, -eIndex, 1 )].point, surfPoints[j] );
 			}
 			else
 			{
-				VectorCopy( pVerts[pEdges[eIndex].v[0]].point, surfPoints[j] );
+				VectorCopy( pVerts[EdgeLumpVertex( pEdges, nEdgesVersion, eIndex, 0 )].point, surfPoints[j] );
 			}
 		}
 

@@ -146,11 +146,16 @@ These controls are built in; no l4dtoolz install is needed.
 
 ## Map and entity limits
 
-Maps have 4,096 networked entity slots including the world and players. Entity coordinates must stay strictly between -32,768 and +32,768 on each axis. Keep world brushes between -32,752 and +32,751 so padded BSP node and leaf bounds fit in signed 16-bit values. Existing BSPs do not need recompiling.
+Maps have 8,192 networked entity slots including the world and players. Entity coordinates must stay strictly between -32,768 and +32,768 on each axis. Keep world brushes between -32,752 and +32,751 so padded BSP node and leaf bounds fit in signed 16-bit values. Existing BSPs do not need recompiling.
+
+`vbsp` accepts up to 32,768 brushes, 32,768 entities, 4,096 overlays, 2,048 brush models, 24,576 texinfos and 262,144
+vertices, and a map holds up to 64 MB of lighting per mode. A map that outgrows the retail 16-bit vertex, primitive or
+leaf ambient indices is saved with 32-bit versions of those lumps; it needs this engine and won't load in retail
+Left 4 Dead 2. Every other map keeps the retail layout, and retail maps load as before.
 
 The server queues up to 1,024 unreliable temporary effects per tick. `sv_multiplayer_maxtempentities` limits how many each client receives per update (default 1,024, zero disables them). An update carries at most 64 KiB of compressed effects. Clients can keep 2,000 legacy effects active at once.
 
-Network protocol 2001 requires matching clients and servers. Demos from protocol 2000 cannot be played. Rebuild SourceMod and its native extensions with this SDK (`ServerBridge002`); check third-party plugins for fixed 2,048-entry entity arrays.
+Network protocol 2002 requires matching clients and servers. Demos from protocols 2000 and 2001 cannot be played. Rebuild SourceMod and its native extensions with this SDK (`ServerBridge003`); check third-party plugins for fixed 2,048-entry entity arrays.
 
 ## Known limits
 

@@ -18,6 +18,9 @@
 #include "tier1/utlbuffer.h"
 #include "tier1/bitbuf.h"
 
+// Set in CSVCMsg_CreateStringTable::flags only: string_data is a zstd frame. Tables never carry it themselves.
+constexpr int kStringTableBaselineCompressed = 1 << 16;
+
 class SVC_CreateStringTable;
 class CBaseClient;
 
@@ -100,6 +103,7 @@ public:
 #ifndef SHARED_NET_STRING_TABLES
 	int				WriteUpdateAtTick( CBaseClient *client, bf_write &buf, int nAtTick, int nTickAck ) const;
 	void			ParseUpdate( bf_read &buf, int entries );
+	void			ParseBaseline( const CSVCMsg_CreateStringTable &msg );
 
 	// HLTV change history & rollback
 	void			EnableRollback( bool bEnable );

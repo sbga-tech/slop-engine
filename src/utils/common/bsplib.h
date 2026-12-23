@@ -92,7 +92,7 @@ extern	int			    numvertexes;
 extern	dvertex_t	    dvertexes[MAX_MAP_VERTS];
 
 extern	int				g_numvertnormalindices;	// dfaces reference these. These index g_vertnormals.
-extern	unsigned short	g_vertnormalindices[MAX_MAP_VERTNORMALS];
+extern	unsigned short	g_vertnormalindices[MAX_MAP_VERTNORMALINDICES];
 
 extern	int				g_numvertnormals;	
 extern	Vector			g_vertnormals[MAX_MAP_VERTNORMALS];
@@ -299,6 +299,8 @@ void	LoadBSPFile( const char *filename );
 void	LoadBSPFile_FileSystemOnly( const char *filename );
 void	LoadBSPFileTexinfo( const char *filename );
 void	WriteBSPFile( const char *filename, char *pUnused = NULL );
+// The LUMP_EDGES bytes WriteBSPFile stores for dedges. Returns the lump version.
+int		EncodeEdgeLump( CUtlVector<byte> &lump );
 void	PrintBSPFileSizes(void);
 void	PrintBSPPackDirectory(void);
 void	ReleasePakFileLumps(void);

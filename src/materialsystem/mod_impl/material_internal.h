@@ -26,6 +26,7 @@ struct VmtCaps
 {
 	int dxLevel, gpuLevel;
 	bool pixelShaders2b, hdr, srgb, lowFill;
+	bool toolKeys;	// %keys, which only the editor and the map compilers read
 };
 
 bool NormalizeMaterialName( const char *name, char ( &out )[kMaterialNameLength] );

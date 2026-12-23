@@ -2285,7 +2285,11 @@ void CMapFile::CheckForInstances( const char *pszFileName )
 	char	FDGPath[ MAX_PATH ];
 	if ( !g_pFullFileSystem->RelativePathToFullPath( GameDataFile, "EXECUTABLE_PATH", FDGPath, sizeof( FDGPath ) ) )
 	{
-		if ( !g_pFullFileSystem->RelativePathToFullPath( GameDataFile, "", FDGPath, sizeof( FDGPath ) ) )
+		// The retail install keeps its FGD in bin, beside the platform directory gameinfo.txt mounts from it.
+		char	RetailFGD[ MAX_PATH ];
+		V_snprintf( RetailFGD, sizeof( RetailFGD ), "../bin/%s", GameDataFile );
+		if ( !g_pFullFileSystem->RelativePathToFullPath( GameDataFile, "", FDGPath, sizeof( FDGPath ) ) &&
+			!g_pFullFileSystem->RelativePathToFullPath( RetailFGD, "PLATFORM", FDGPath, sizeof( FDGPath ) ) )
 		{
 			Msg( "Could not locate GameData file %s\n", GameDataFile );
 		}
@@ -2497,6 +2501,9 @@ void CMapFile::MergeBrushes( entity_t *pInstanceEntity, CMapFile *Instance, Vect
 			max_brush_id = mapbrushes[ i ].id;
 		}
 	}
+
+	if ( nummapbrushes + Instance->nummapbrushes > MAX_MAP_BRUSHES )
+		Error( "Too many brushes in map after merging an instance, max = %d\n", MAX_MAP_BRUSHES );
 
 	for( int i = 0; i < Instance->nummapbrushes; i++ )
 	{
